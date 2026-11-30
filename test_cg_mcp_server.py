@@ -733,6 +733,22 @@ class TestExampleLibrary(unittest.TestCase):
             self.assertTrue(s["ok"], op)
             self.assertEqual(s["recipe"], "BarrelShift", op)
 
+    def test_suggest_for_error_operator_wording(self):
+        # since the T307 compiler (studio main 8de675f) the message says "operator /" with
+        # no quotes; the old quoted wording must keep matching for older jars. Messages
+        # below are copied verbatim from that jar.
+        tail_div = " must be a compile-time constant (use the std.math.Divide built-in for a variable divisor)"
+        tail_sh = (" must be a compile-time constant (a variable shift amount is not directly "
+                   "synthesizable — mux the input across the constant power-of-two shifts, "
+                   "i.e. a barrel shifter)")
+        for msg, recipe in (("The right operand of operator /" + tail_div, "Recip"),
+                            ("The right operand of operator %" + tail_div, "RasterCounters"),
+                            ("The right operand of operator <<" + tail_sh, "BarrelShift"),
+                            ("The right operand of operator >>" + tail_sh, "BarrelShift")):
+            s = cg.suggest_for_error(msg)
+            self.assertTrue(s["ok"], msg)
+            self.assertEqual(s["recipe"], recipe, msg)
+
     def test_example_new_dictionary_entries(self):
         # the session-132 additions resolve by intent.
         self.assertEqual(cg.example("barrel shift")["name"], "BarrelShift")
