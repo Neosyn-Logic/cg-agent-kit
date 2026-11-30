@@ -748,6 +748,9 @@ class TestExampleLibrary(unittest.TestCase):
             s = cg.suggest_for_error(msg)
             self.assertTrue(s["ok"], msg)
             self.assertEqual(s["recipe"], recipe, msg)
+            if recipe == "Recip":
+                # the compiler's own message names the built-in: the kit must not contradict it
+                self.assertIn("std.math.Divide", s["hint"])
 
     def test_example_new_dictionary_entries(self):
         # the session-132 additions resolve by intent.

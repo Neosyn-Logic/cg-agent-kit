@@ -2036,7 +2036,8 @@ _FAIL_HINTS = [
     (re.compile(r"right operand of (?:operator )?'?[/%]|\bmodulo\b", re.I),
      "Recip",
      "division or modulo by a runtime value isn't synthesizable — seed the Recip "
-     "bit-serial divider (literal shifts, constant-bound loop)."),
+     "bit-serial divider (literal shifts, constant-bound loop), or use the "
+     "std.math.Divide built-in, as the compiler says."),
     (re.compile(r"right operand of (?:operator )?'?(?:<<|>>)|shift by a (variable|runtime)", re.I),
      "BarrelShift",
      "a shift by a runtime amount isn't directly synthesizable — seed BarrelShift, "
