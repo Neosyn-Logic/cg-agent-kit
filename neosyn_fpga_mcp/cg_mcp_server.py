@@ -2070,17 +2070,19 @@ _FAIL_HINTS = [
     # `%` first, and to RasterCounters: in a stream design a runtime `%` is nearly always a
     # POSITION (x = n % W for a pixel's column), which needs counting, not a divider -- the
     # 29 Sep stereo runs hit exactly this (Pattern Encyclopedia, raster-counters).
-    (re.compile(r"right operand of '%'", re.I),
+    # T307 jar: "right operand of operator %" (no quotes); older jars quote the operator.
+    (re.compile(r"right operand of (?:operator )?'?%", re.I),
      "RasterCounters",
      "a runtime `%` has no hardware. If it computes a POSITION or a wrap (a pixel's column "
      "x = n % W, an index that wraps), COUNT instead: wrap with a compare "
      "(`x == W - 1 ? 0 : x + 1`) and advance the row when x wraps -- see RasterCounters. "
      "Only for a true remainder of two runtime values, use the std.math.Divide built-in."),
-    (re.compile(r"right operand of '/'|right operand of '%'|\bmodulo\b", re.I),
+    (re.compile(r"right operand of (?:operator )?'?[/%]|\bmodulo\b", re.I),
      "Recip",
      "division or modulo by a runtime value isn't synthesizable — seed the Recip "
-     "bit-serial divider (literal shifts, constant-bound loop)."),
-    (re.compile(r"right operand of '<<'|right operand of '>>'|shift by a (variable|runtime)", re.I),
+     "bit-serial divider (literal shifts, constant-bound loop), or use the "
+     "std.math.Divide built-in, as the compiler says."),
+    (re.compile(r"right operand of (?:operator )?'?(?:<<|>>)|shift by a (variable|runtime)", re.I),
      "BarrelShift",
      "a shift by a runtime amount isn't directly synthesizable — seed BarrelShift, "
      "a mux tree of literal power-of-two shifts gated by the shift-amount bits."),
