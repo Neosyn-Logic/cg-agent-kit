@@ -1819,6 +1819,29 @@ class TestVerifiedSemantics(unittest.TestCase):
         self.assertTrue(r["ok"]); self.assertTrue(r["verified"])
         self.assertEqual(r.get("diagnostics") or [], [])
 
+    def test_a_failed_check_ran(self):
+        # TRAPS T187: a wrong expected value is a design finding: the simulation RAN.
+        # It came back ran:false, which a model read as a tool/setup problem.
+        r = cg.simulate(self.BASE.replace("y: [1,2]", "y: [1,3]"))
+        self.assertTrue(r["ran"], r)
+        self.assertFalse(r["ok"], r)
+        self.assertTrue(any("expected" in d["message"] for d in r["diagnostics"]), r)
+
+    def test_a_failed_assert_ran(self):
+        src = ("package t;\nnetwork TestT {\n"
+               "    properties { test: { terminate: \"c.finished\" } }\n"
+               "    c = new task { u8 n; bool finished;\n"
+               "        void loop() { n++; if (n == 3) { assert(n == 4); finished = true; } } };\n}\n")
+        r = cg.simulate(src)
+        self.assertTrue(r["ran"], r)
+        self.assertFalse(r["ok"], r)
+        self.assertTrue(any("assertion failed" in d["message"] for d in r["diagnostics"]), r)
+
+    def test_a_compile_error_did_not_run(self):
+        r = cg.simulate(self.BASE.replace("y.write(a.read());", "y.write(nope);"))
+        self.assertFalse(r["ran"], r)
+        self.assertFalse(r["ok"], r)
+
     def test_no_test_block_is_not_a_pass(self):
         src = self.BASE.replace("    properties { test: { a: [1,2], y: [1,2] } }\n", "")
         r = cg.simulate(src)
