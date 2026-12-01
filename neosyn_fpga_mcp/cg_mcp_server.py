@@ -922,6 +922,13 @@ def simulate(source: str, extra_files: dict | None = None, timeout: int = 60,
                              "or see cg_capabilities for what this host has."}
         diags = _diagnostics(out)
         sim_diags, unchecked = _sim_findings(out)
+        # TRAPS T187: a FAILED check proves the simulation ran -- it is a finding about the design.
+        # It used to zero `ran` like a compile error, and 2 of 4 A/B dry runs then went looking for
+        # a tool problem ("did not run") instead of fixing the design. Only "cannot simulate" (the
+        # compiler refused) and compile diagnostics mean it did not run.
+        refused = bool(_CANNOT_SIM_RE.search(out or ""))
+        failed_checks = bool(sim_diags) and not refused
+        compile_diags = list(diags)
         diags = diags + [d for d in sim_diags if d not in diags]
         # A run that CHECKED NOTHING is not a pass. `ran` and `verified` are
         # deliberately separate ideas: a hollow design DOES run, it just checks
@@ -935,12 +942,13 @@ def simulate(source: str, extra_files: dict | None = None, timeout: int = 60,
         # is absent (an older jar) fall back to the original heuristics, which
         # is why this cannot simply be replaced by the compiler's answer.
         checks = _checks_executed(out)
-        ran = (not to and not diags
-               and ("completed successfully" in out.lower() or checks is not None))
+        ran = (not to and not compile_diags and not refused
+               and ("completed successfully" in out.lower() or checks is not None
+                    or failed_checks))
         checked_nothing = ((checks == 0) if checks is not None
                            else (bool(unchecked) or not _has_test_block(source)))
         verified = ran and not checked_nothing
-        result = {"ok": ran and verified, "ran": ran, "verified": verified,
+        result = {"ok": ran and verified and not diags, "ran": ran, "verified": verified,
                   "simulator": "bytecode", "timed_out": to,
                   "diagnostics": diags, "output": _clean(out)}
         sim_warns = _warnings(out)
