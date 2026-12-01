@@ -2536,14 +2536,43 @@ network {name}_test {{
 """
 
 
+def _scaffold_target(path: str | None, overwrite: bool) -> tuple[Path | None, str | None]:
+    """Where cg_scaffold saves, or why it will not (Plane #286, AccelOne 11-30).
+
+    Same rule as `_source_of`: a relative path is under $PROJECT_ROOT and the file
+    must be .cg. Checked BEFORE any work, so a bad path never costs a verify run.
+    An existing file is never replaced unless `overwrite` says so."""
+    if not path:
+        return None, None
+    base = Path(os.environ.get("PROJECT_ROOT", ".")).resolve()
+    p = Path(path)
+    resolved = (base / p if not p.is_absolute() else p).resolve()
+    where = f"(resolved to {resolved}; relative paths are under $PROJECT_ROOT = {base})"
+    if resolved.suffix != ".cg":
+        return None, f"`path` must end in .cg; got {path!r} {where}"
+    if resolved.is_dir():
+        return None, f"`path` names a directory, not a .cg file {where}"
+    if resolved.exists() and not overwrite:
+        return None, (f"{resolved} already exists and was left untouched; pass "
+                      f"overwrite=True to replace it, or choose another path")
+    return resolved, None
+
+
 def scaffold(kind: str = "task", name: str = "Foo", package: str = "com.example",
              inputs: list | None = None, outputs: list | None = None,
-             verify: bool = True) -> dict:
+             verify: bool = True, path: str | None = None,
+             overwrite: bool = False) -> dict:
     """Return a COMPILING, SELF-CHECKING C(g) skeleton to fill in.
 
     See _SCAFFOLD_KINDS for the shapes. `inputs`/`outputs` are "name:type"
     strings and apply to kind="task" and kind="stream"; the other kinds are
-    fixed pattern demonstrations and say so in `notes` if ports were passed."""
+    fixed pattern demonstrations and say so in `notes` if ports were passed.
+    With `path` the source is also written to that .cg file once it verified
+    (at once with verify=False);
+    without it nothing is written, and `saved` (None) and `message` say so."""
+    target, why = _scaffold_target(path, overwrite)
+    if why:
+        return {"ok": False, "saved": None, "error": "not saved: " + why}
     kind = (kind or "task").lower()
     if kind not in _SCAFFOLD_KINDS:
         return _with_roster({"ok": False, "error": f"unknown kind '{kind}' -- choose one "
@@ -2579,7 +2608,7 @@ def scaffold(kind: str = "task", name: str = "Foo", package: str = "com.example"
     holes = [{"line": i, "text": ln.strip()}
              for i, ln in enumerate(src.splitlines(), 1) if FILL in ln]
     result = {"ok": True, "kind": kind, "name": name, "source": src,
-              "holes": holes, "notes": notes}
+              "holes": holes, "notes": notes, "saved": None}
 
     if verify:
         chk = check(src)
@@ -2594,13 +2623,29 @@ def scaffold(kind: str = "task", name: str = "Foo", package: str = "com.example"
             result["verified"]["output"] = sim.get("output") or ""
             result["message"] = ("This scaffold did NOT verify clean, which is a "
                                  "bug in cg_scaffold itself -- your request was "
-                                 "fine. Report it; meanwhile use cg_example.")
+                                 "fine. Report it; meanwhile use cg_example."
+                                 + (" Nothing was saved." if target else ""))
             return result
 
+    if target:
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(src)
+        except OSError as e:
+            result["ok"] = False
+            result["error"] = f"not saved: cannot write {target}: {e}"
+            return result
+        result["saved"] = str(target)
+        where = (f" SAVED to {target}: edit that file and pass path= to "
+                 f"cg_check / cg_simulate so they verify the file, not a copy.")
+    else:
+        where = (" NOT saved to disk -- the code is only in `source`. Write it to "
+                 "a .cg file yourself, or call again with path='<name>.cg'.")
     result["message"] = (
         f"A complete, COMPILING {kind} skeleton for {package}.{name}"
         + (" -- verified: it compiles and its self-test passes as handed to you."
            if verify else ".")
+        + where
         + f" Fill in the {len(holes)} '{FILL}' marker(s) (line numbers in "
           f"'holes'), then call cg_simulate to check your edit. Any failure "
           f"from here is your change, not the skeleton.")
@@ -3395,7 +3440,8 @@ def cg_capabilities() -> dict:
 def cg_scaffold(kind: str = "task", name: str = "Foo",
                 package: str = "com.example",
                 inputs: list | None = None, outputs: list | None = None,
-                verify: bool = True) -> dict:
+                verify: bool = True, path: str | None = None,
+                overwrite: bool = False) -> dict:
     """START HERE when writing new C⏚ from a blank file, then work in BABY STEPS: fill ONE hole,
     cg_check, cg_simulate, and only then the next hole. Returns a COMPLETE,
     COMPILING, SELF-CHECKING skeleton with the datapath left as marked holes
@@ -3422,12 +3468,17 @@ def cg_scaffold(kind: str = "task", name: str = "Foo",
     other kinds are fixed pattern demonstrations — edit their ports in the
     returned source.
 
+    `path` (optional, a .cg file; relative = under $PROJECT_ROOT): also SAVE
+    the verified source there, creating folders; `saved` returns the full path.
+    Without `path` nothing is written (`saved` is null). An existing file is
+    never replaced unless overwrite=True.
+
     `holes` gives the line number of every ">>> FILL IN" marker. Workflow:
     cg_scaffold → fill the holes → cg_check → cg_simulate →
     cg_generate_verilog → cg_synth. (cg_example is the complement: reach for
     it when a VALIDATED implementation of a known kernel already exists.)"""
     return scaffold(kind=kind, name=name, package=package, inputs=inputs,
-                    outputs=outputs, verify=verify)
+                    outputs=outputs, verify=verify, path=path, overwrite=overwrite)
 
 @_tool("a VERIFIED implementation to seed-and-adapt, from the validated dictionary.")
 def cg_example(pattern: str = "", k: int = 1) -> dict:

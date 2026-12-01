@@ -1018,6 +1018,43 @@ class TestScaffoldShape(unittest.TestCase):
         self.assertTrue(r["notes"])
         self.assertIn("not applied", r["notes"][0])
 
+    # Plane #286 (AccelOne 11-30): the scaffold came back inline only and the
+    # model believed it had been saved. Without `path` it must SAY not saved;
+    # with `path` it must land on disk, under $PROJECT_ROOT, never clobbering.
+    def test_without_path_says_not_saved(self):
+        r = cg.scaffold(verify=False)
+        self.assertIsNone(r["saved"])
+        self.assertIn("NOT saved", r["message"])
+
+    def test_path_saves_under_project_root(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"PROJECT_ROOT": d}):
+            r = cg.scaffold(name="Acc", verify=False, path="src/acc/Acc.cg")
+            want = pathlib.Path(d).resolve() / "src/acc/Acc.cg"
+            self.assertTrue(r["ok"], r)
+            self.assertEqual(r["saved"], str(want))
+            self.assertEqual(want.read_text(), r["source"])
+            self.assertIn("SAVED to", r["message"])
+
+    def test_existing_file_is_never_replaced_silently(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"PROJECT_ROOT": d}):
+            f = pathlib.Path(d) / "Mine.cg"
+            f.write_text("// my work\n")
+            r = cg.scaffold(verify=False, path="Mine.cg")
+            self.assertFalse(r["ok"])
+            self.assertIn("overwrite=True", r["error"])
+            self.assertEqual(f.read_text(), "// my work\n")
+            r = cg.scaffold(verify=False, path="Mine.cg", overwrite=True)
+            self.assertTrue(r["ok"], r)
+            self.assertEqual(f.read_text(), r["source"])
+
+    def test_bad_path_is_refused_before_any_work(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"PROJECT_ROOT": d}):
+            for bad in ("Acc.txt", "Acc", "."):
+                r = cg.scaffold(verify=False, path=bad)
+                self.assertFalse(r["ok"], bad)
+                self.assertTrue(r["error"].startswith("not saved:"), r["error"])
+            self.assertEqual(list(pathlib.Path(d).iterdir()), [])
+
 
 class TestRefusedSimulationDiagnostics(unittest.TestCase):
     """T179: a refused simulation prints its compile errors without the `[neosyn]`
@@ -2575,7 +2612,7 @@ class TestRosterThroughTheRealServer(unittest.TestCase):
         tools = {t.name: t for t in asyncio.run(srv.list_tools())}
         schema = _input_schema(tools["cg_scaffold"])
         self.assertEqual(sorted(schema["properties"]),
-                         ["inputs", "kind", "name", "outputs", "package", "verify"])
+                         ["inputs", "kind", "name", "outputs", "overwrite", "package", "path", "verify"])
         self.assertIn("Parse, scope, and type-check", tools["cg_check"].description)
 
     def test_an_unknown_tool_call_returns_the_roster(self):
