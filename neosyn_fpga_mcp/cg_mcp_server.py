@@ -353,8 +353,7 @@ def _run(subcmd: str, source: str, flags: list | None = None,
         return 2, f"[cg-kit] {usage}", False, ""
     if not JAR.is_file():
         raise FileNotFoundError(
-            f"cg-language-server.jar not found at {JAR}. Set $CG_JAR, or build it: "
-            f"cd releng/lsp-server && mvn package -DskipTests")
+            f"cg-language-server.jar is not usable: {jar_check()['detail']}")
     work = Path(tempfile.mkdtemp(prefix="cg_mcp_"))
     try:
         src = work / f"{_entity_name(source)}.cg"
@@ -534,7 +533,7 @@ def probe_bytecode(force: bool = False, timeout: int = 60) -> dict:
         return _BYTECODE_PROBE
     if not JAR.is_file():
         res = {"available": False, "reason": "jar-missing",
-               "detail": f"no compiler jar at {JAR} (set $CG_JAR)"}
+               "detail": jar_check()["detail"]}
     else:
         try:
             rc, out, to, _ = _run("simulate", _PROBE_SRC, timeout=timeout)
@@ -658,6 +657,45 @@ def _jar_knows_top() -> bool:
     return _JAR_TOP[now["sha256"]]
 
 
+def jar_check() -> dict:
+    """WHY the compiler jar is or is not usable here (Plane #287, AccelOne 11-30).
+
+    `jar_present: false` alone sent a model hunting: the jar existed on the host,
+    but its sandbox could not see the path. Returns {ok, reason, detail};
+    reason is one of ok / missing / not-readable / not-a-file / not-a-jar."""
+    import errno
+    src = ("$CG_JAR" if os.environ.get("CG_JAR")
+           else "the default path ($CG_JAR is not set)")
+    try:
+        st = JAR.stat()
+    except OSError as e:
+        if e.errno in (errno.ENOENT, errno.ENOTDIR):
+            return {"ok": False, "reason": "missing",
+                    "detail": f"no file at {JAR}, taken from {src}. Set $CG_JAR to the "
+                              f"jar's absolute path. In a sandbox or container, the "
+                              f"path must also be visible from inside it."}
+        return {"ok": False, "reason": "not-readable",
+                "detail": f"cannot look at {JAR} ({src}): {e.strerror or e}. A folder "
+                          f"above it is not accessible to this process (a sandbox?)."}
+    import stat as _stat
+    if not _stat.S_ISREG(st.st_mode):
+        return {"ok": False, "reason": "not-a-file",
+                "detail": f"{JAR} ({src}) exists but is not a regular file"
+                          + (" -- it is a directory" if _stat.S_ISDIR(st.st_mode) else "")
+                          + ". $CG_JAR must name the .jar file itself."}
+    try:
+        with open(JAR, "rb") as f:
+            head = f.read(4)
+    except OSError as e:
+        return {"ok": False, "reason": "not-readable",
+                "detail": f"{JAR} ({src}) exists but cannot be read: {e.strerror or e}"}
+    if head != b"PK\x03\x04":
+        return {"ok": False, "reason": "not-a-jar",
+                "detail": f"{JAR} ({src}) is not a jar (no zip header; "
+                          f"{st.st_size} bytes) -- a truncated download or the wrong file?"}
+    return {"ok": True, "reason": "ok", "detail": str(JAR)}
+
+
 def jar_identity() -> dict:
     """Which compiler jar: path, sha256 and the version it reports -- of the jar on disk now.
     The version is asked once per jar hash (it starts a JVM)."""
@@ -709,7 +747,13 @@ def capabilities() -> dict:
     # "what can I do here", so they belong in one answer -- but they are not the
     # same list and are deliberately not merged. The roster is generated from the
     # registry (see `tool_roster`), never restated here.
+    jar = jar_check()
+    if not jar["ok"]:
+        advice = (f"The compiler jar is not usable ({jar['reason']}): {jar['detail']} "
+                  f"Every cg_* tool needs it; fix this first. ") + advice
     return {"ok": True, "jar": str(JAR), "jar_present": JAR.is_file(),
+            # WHY it is or is not usable -- a bare false sent models hunting (Plane #287)
+            "jar_check": jar,
             # which builds actually ran -- version AND content hash, for both (AccelOne F90)
             "build": {"kit": _KIT, "jar": jar_identity()},
             "bytecode_simulator": bc, "simulators": sims,
@@ -3427,7 +3471,8 @@ def cg_capabilities() -> dict:
     """What this host can actually do — PROBED, not assumed. Call it before
     deciding how to verify a design, instead of assuming a backend exists.
 
-    Returns {jar, jar_present, bytecode_simulator:{available,reason,detail},
+    Returns {jar, jar_present, jar_check:{ok,reason,detail},
+    bytecode_simulator:{available,reason,detail},
     simulators:[...], tools:{iverilog,vvp,verilator,yosys,ghdl}, advice}.
 
     The fast bytecode simulator ships with the commercial Neosyn
