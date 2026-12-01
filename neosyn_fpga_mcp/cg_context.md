@@ -770,6 +770,12 @@ Choosing a backend:
   `_test` network only drives the bytecode sim's `test` property.
   (`simulator="verilator"` is accepted but reported unavailable unless
   installed.)
+- A testbench you write by hand for the generated Verilog: release `reset_n`
+  with `@(negedge clock); reset_n = 1;` (or `reset_n <= 1;` on the rising
+  edge). `reset_n = 1;` right after `@(posedge clock)` races the generated
+  `always @(negedge reset_n or posedge clock)`: measured, a counter read
+  `1 2 3 4` instead of `0 1 2 3`, which looks like a compiler off-by-one and
+  is not. Generated testbenches already release it safely.
 - `cg_synth(src, flow="generic")` (default, portable check) or a vendor FPGA
   family: `cg_synth(src, flow="ice40")` (also `ecp5`/`xilinx`/`gowin`/`intel`)
   to map to that part's primitives.
