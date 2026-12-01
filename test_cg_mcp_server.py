@@ -955,6 +955,66 @@ class TestCapabilities(unittest.TestCase):
                          "an absent simulator must not be reported as diagnostics")
 
 
+class TestJarCheckSaysWhy(unittest.TestCase):
+    """Plane #287 (AccelOne 11-30): `jar_present: false` with no reason sent the
+    model hunting -- the jar existed, the sandbox hid the path. Each failure
+    shape must name itself, and capabilities must carry it into `advice`."""
+
+    def setUp(self):
+        self._jar, self._probe = cg.JAR, cg._BYTECODE_PROBE
+        self.d = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.d.name)
+
+    def tearDown(self):
+        cg.JAR, cg._BYTECODE_PROBE = self._jar, self._probe
+        self.d.cleanup()
+
+    def _reason(self, path):
+        cg.JAR = path
+        return cg.jar_check()
+
+    def test_missing(self):
+        r = self._reason(self.root / "nope" / "cg.jar")
+        self.assertEqual(r["reason"], "missing")
+        self.assertIn("CG_JAR", r["detail"])
+
+    def test_a_directory_is_not_a_file(self):
+        self.assertEqual(self._reason(self.root)["reason"], "not-a-file")
+
+    def test_not_a_jar(self):
+        f = self.root / "cg.jar"
+        f.write_text("<html>404</html>")
+        self.assertEqual(self._reason(f)["reason"], "not-a-jar")
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_not_readable(self):
+        f = self.root / "cg.jar"
+        f.write_bytes(b"PK\x03\x04rest")
+        f.chmod(0)
+        self.assertEqual(self._reason(f)["reason"], "not-readable")
+        hidden = self.root / "locked"
+        hidden.mkdir()
+        self.root.joinpath("locked").chmod(0)
+        try:
+            self.assertEqual(self._reason(hidden / "cg.jar")["reason"], "not-readable")
+        finally:
+            hidden.chmod(0o700)
+
+    def test_a_zip_header_is_ok(self):
+        f = self.root / "cg.jar"
+        f.write_bytes(b"PK\x03\x04rest")
+        self.assertTrue(self._reason(f)["ok"])
+
+    def test_capabilities_carries_the_reason_into_advice(self):
+        cg.JAR = self.root / "nope.jar"
+        cg._BYTECODE_PROBE = None
+        c = cg.capabilities()
+        self.assertFalse(c["jar_present"])
+        self.assertEqual(c["jar_check"]["reason"], "missing")
+        self.assertIn("not usable (missing)", c["advice"])
+        self.assertIn("no file at", c["bytecode_simulator"]["detail"])
+
+
 class TestScaffoldShape(unittest.TestCase):
     """Pure-shape checks on cg_scaffold — no compiler needed."""
 
