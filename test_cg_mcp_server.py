@@ -3127,7 +3127,7 @@ class TestPatternEncyclopedia(unittest.TestCase):
     (mistake -> symptom -> fix), related entries and what it needs -- REACHED from the context
     pack's index and from diagnostics, not only by lookup."""
 
-    ENTRIES = ("LineBuffer", "RasterCounters", "Window3x3")
+    ENTRIES = ("LineBuffer", "RasterCounters", "Window3x3", "IntegralImage")
 
     def meta(self):
         return cg._load_meta()
@@ -3156,7 +3156,12 @@ class TestPatternEncyclopedia(unittest.TestCase):
                             ("neighbourhood of each pixel", "Window3x3"),
                             ("x and y of each pixel", "RasterCounters"),
                             ("delay a pixel stream by one row", "LineBuffer"),
-                            ("line buffer", "LineBuffer"), ("ram", "LineBuffer")):
+                            ("line buffer", "LineBuffer"), ("ram", "LineBuffer"),
+                            # Plane #285: AccelOne's model asked "prefix sum" and got Window3x3
+                            ("prefix sum", "IntegralImage"),
+                            ("integral image", "IntegralImage"),
+                            ("summed-area table", "IntegralImage"),
+                            ("2-D prefix sum", "IntegralImage")):
             self.assertEqual(cg.example(query)["name"], want, query)
 
     def test_the_context_pack_ends_with_the_index(self):
@@ -3183,10 +3188,12 @@ class TestPatternEncyclopedia(unittest.TestCase):
                            "    lb[ptr] = p;\n    prev.write(lb[ptr]);"),                    # write before read
             "RasterCounters": ("    if (cx == W - 1) {", "    cy = (u2) (cy + 1);\n    if (cx == W - 1) {"),
             "Window3x3": ("    if (x >= 2 && y >= 2) {", "    if (true) {"),                  # emit on arrival
+            "IntegralImage": ("    if (x != 0) {", "    if (true) {"),                         # no row restart
+            "IntegralImage/frame": ("    if (y == 0) {", "    if (false) {"),                  # no frame restart
         }
         for name, (old, new) in broken.items():
             with self.subTest(entry=name):
-                src = (cg._EXAMPLES_DIR / f"{name}.cg").read_text()
+                src = (cg._EXAMPLES_DIR / f"{name.split('/')[0]}.cg").read_text()
                 self.assertTrue(cg.simulate(src)["ok"], f"{name} itself must pass")
                 self.assertEqual(src.count(old), 1, f"{name}: the mutation site moved")
                 self.assertFalse(cg.simulate(src.replace(old, new))["ok"],

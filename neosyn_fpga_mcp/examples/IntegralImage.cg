@@ -1,0 +1,67 @@
+package com.example;
+
+// Encyclopedia entry: INTEGRAL IMAGE (2-D prefix sum, summed-area table) on a raster
+// pixel stream. Each output is the sum of every pixel above and to the left of the
+// current one, itself included:  I(x, y) = sum of p(i, j) for i <= x, j <= y.
+// One output per pixel, zero latency. Any box sum is then four lookups:
+// I(x1,y1) - I(x0-1,y1) - I(x1,y0-1) + I(x0-1,y0-1).
+//
+// Patterns worth copying:
+//   - TWO running sums, one memory: a row accumulator (this row so far) and ONE array
+//     `colsum[W]` holding I(x, y-1) of the row above. Then I(x, y) = colsum[x] + rowsum,
+//     and I(x, y) is written back into colsum[x] for the next row. One read and ONE
+//     write per cycle -> one RAM (see line-buffer), never a W x H frame store.
+//   - the row accumulator restarts at x == 0, and the row above counts as 0 at y == 0:
+//     forget either and the first frame passes, the SECOND frame is wrong (the test
+//     below runs into a second frame for that reason).
+//   - widths grow with the area: a u8 pixel over W x H pixels needs
+//     8 + clog2(W * H) bits (here 4 x 3 = 12 pixels -> 12 bits; 640 x 480 -> 27 bits).
+//     The row accumulator needs only 8 + clog2(W). A u8 or u16 sum wraps silently.
+//   - raster counters with compares, not `%` (see raster-counters).
+task IntegralImage {
+  // A 4 x 3 image 1..12, then the first row of the next frame (all 1s).
+  //   row 0:  1  2  3  4   ->  I =  1  3  6 10
+  //   row 1:  5  6  7  8   ->  I =  6 14 24 36
+  //   row 2:  9 10 11 12   ->  I = 15 33 54 78
+  //   next frame row 0: 1 1 1 1 -> I = 1 2 3 4   (the column sums must restart)
+  // Expected values like these come from the host reference, not from C⏚.
+  properties {
+    test: {
+      px:  [ 1, 2, 3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 1, 1, 1, 1 ],
+      sat: [ 1, 3, 6, 10,  6, 14, 24, 36, 15, 33, 54, 78, 1, 2, 3, 4 ]
+    }
+  }
+
+  const int W = 4;
+  const int H = 3;
+
+  in u8 px;
+  out uint<12> sat;          // 8 + clog2(W * H) bits
+
+  uint<12> colsum[W];        // I(x, y-1): the row above, one word per column = one RAM
+  uint<10> rowsum;           // this row so far: 8 + clog2(W) bits
+  u2 x;
+  u2 y;
+
+  void loop() {
+    u8 p = px.read();
+    uint<10> r = (uint<10>) p;
+    if (x != 0) {                                      // the row sum restarts at x == 0
+      r = (uint<10>) (rowsum + p);
+    }
+    uint<12> above = colsum[x];                        // read before the write below
+    if (y == 0) {                                      // no row above in a new frame
+      above = 0;
+    }
+    uint<12> s = (uint<12>) (above + r);
+    sat.write(s);
+    colsum[x] = s;                                     // the row above, for the next row
+    rowsum = r;
+    if (x == W - 1) {
+      x = 0;
+      y = y == H - 1 ? (u2) 0 : (u2) (y + 1);
+    } else {
+      x = (u2) (x + 1);
+    }
+  }
+}
