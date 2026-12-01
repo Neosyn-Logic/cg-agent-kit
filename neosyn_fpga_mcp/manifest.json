@@ -526,6 +526,88 @@
       "note": "window sum for the window whose bottom-right pixel just arrived; nothing is emitted for incomplete windows"
     },
     {
+      "name": "IntegralImage",
+      "kind": "primitive",
+      "family": "image",
+      "ops": [
+        "accumulate",
+        "array",
+        "memory",
+        "stateful"
+      ],
+      "tags": [
+        "integral-image",
+        "summed-area-table",
+        "sat",
+        "prefix-sum",
+        "2d-prefix-sum",
+        "cumulative-sum",
+        "running-sum",
+        "running-accumulator",
+        "scan",
+        "box-sum",
+        "box-filter",
+        "image",
+        "video",
+        "2d",
+        "memory"
+      ],
+      "intents": [
+        "integral image of a pixel stream",
+        "2-D prefix sum",
+        "prefix sum",
+        "summed-area table",
+        "cumulative sum over rows and columns",
+        "running sum of everything above and to the left",
+        "box sums of any size from four lookups"
+      ],
+      "use_when": "each pixel of a raster stream needs the sum of every pixel above and to the left of it (an integral image), e.g. for box sums of any size, Viola-Jones features, or a 1-D prefix sum (H = 1)",
+      "adapt": "set W and H (counter widths to clog2 of each); size the output to 8 + clog2(W*H) bits and the row sum to 8 + clog2(W); for a 1-D prefix sum drop colsum and keep the row sum; for a box sum keep the needed rows of I in line buffers and combine four values",
+      "sizing": "one memory of W words of 8 + clog2(W*H) bits; one row-sum register of 8 + clog2(W) bits; zero latency: I(x, y) leaves in the cycle p(x, y) arrives; 640x480 u8 -> 27-bit words; xilinx 4x3: 2 x RAM32M + 126 cells",
+      "pitfalls": [
+        {
+          "mistake": "the row sum not restarted at x == 0",
+          "symptom": "from the second row on every value is too large by the previous row's total",
+          "fix": "start the row sum from the pixel itself when x == 0"
+        },
+        {
+          "mistake": "the row above not treated as 0 at y == 0",
+          "symptom": "the first frame passes, the second frame adds the last frame's bottom row",
+          "fix": "zero the colsum read when y == 0 (test into a second frame)"
+        },
+        {
+          "mistake": "a u8 or u16 sum",
+          "symptom": "silent wrap: a 640x480 image of 255s needs 27 bits",
+          "fix": "size to 8 + clog2(W*H) bits"
+        },
+        {
+          "mistake": "a W x H frame array of results",
+          "symptom": "a frame-sized memory (or flip-flops) where one row is enough",
+          "fix": "keep only the row above: colsum[W], read then written once per cycle"
+        },
+        {
+          "mistake": "x = n % W to find the column",
+          "symptom": "compile error: right operand of '%' must be a compile-time constant",
+          "fix": "raster counters with compares (see RasterCounters)"
+        }
+      ],
+      "related": [
+        "RasterCounters",
+        "LineBuffer",
+        "Window3x3",
+        "Accumulator"
+      ],
+      "needs": "commercial for RAM mapping; any compiler to simulate",
+      "verified": {
+        "sim": true,
+        "iverilog": "PASS (16 checks)",
+        "yosys_cells": 346,
+        "xilinx": "2 x RAM32M (LUTRAM), 126 cells",
+        "negative_control": "no row restart FAILS; no frame restart FAILS"
+      },
+      "note": "one output per pixel; the test runs into a second frame so a missing frame restart fails; a 1-D prefix sum is the same entry with H = 1"
+    },
+    {
       "name": "BitFieldDecode",
       "kind": "primitive",
       "family": "decode",
