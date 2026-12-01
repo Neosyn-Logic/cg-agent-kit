@@ -530,6 +530,10 @@ consumer.reads(fifo.dout);    // fifo.dout    -> consumer.din
 plus `properties { clocks: ["din_clock", "dout_clock"] }`. See the `FifoPipe`
 recipe (`cg_example`) for a full, both-backend-verified producer→FIFO→consumer.
 
+The `clocks:` names ARE the generated module's clock inputs: `clocks: ["clk_25M"]`
+gives `input clk_25M`, not `clock`, so a hand-written testbench connects `.clk_25M(...)`
+(`.clock` fails: "port `clock` is not a port of dut").
+
 Multiple clock domains: `properties { clocks: ["clock_in", "clock_out"] }` on
 the network. A multi-bit value crosses with `std.lib.SynchronizerMux` (`push` in,
 bare out); leave `stages + 2` destination-clock periods between writes. Before
