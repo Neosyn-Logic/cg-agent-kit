@@ -1,9 +1,13 @@
 # C⏚ arithmetic — multiply, divide, modulo, shift
 
 What the operators synthesize to, when they need a built-in, and when they cost money.
-Every value has an exact width, and an assignment to a narrower variable **truncates
-silently** (no error, no warning), so the width of the *destination* decides whether you keep
-or lose the top of a result. Size it for the result, or cast to show the truncation is meant.
+Every value has an exact width, and the width of the *destination* decides whether you keep
+or lose the top of a result. From 3.5.3, storing a wider variable in a narrower one is an
+error ("A u8 value does not fit in u4: 4 bits would be lost. Write `(u4) w` if the truncation
+is meant"), and storing a result that can outgrow its destination warns ("This product can
+reach ... but is stored in i32 ... it wraps before it is used"); the store still truncates.
+Before 3.5.3 both truncated silently. Size the destination for the result, or cast to show
+the truncation is meant.
 
 ## Multiply `*`
 
@@ -63,8 +67,10 @@ There is **no general hardware divider** for a runtime denominator. What's legal
   - **any other positive constant** → a *reciprocal (magic-number) multiply* `(x*M) >> s`
     (the same trick GCC/LLVM emit). Correct for both signednesses: floor for unsigned,
     truncate-toward-zero for signed. E.g. `u32 x; x / 10` → `(x * 0xCCCCCCCD) >> 35`.
-  - a **zero or negative** constant divisor is rejected.
-- **By a runtime value** → rejected with a hint. Use the **`std.math.Divide` built-in**
+  - a **zero or negative** constant divisor is rejected ("The right operand of operator / must
+    be a positive constant" for 0; a negative one draws "The operator / is undefined ...").
+- **By a runtime value** → rejected: "The right operand of operator / must be a compile-time
+  constant (use the std.math.Divide built-in for a variable divisor)". Use the **`std.math.Divide` built-in**
   (sequential shift/subtract, multi-cycle, `stream` handshake; a `use_hard` option maps to
   the target's native `/`, and a power-of-two divisor takes a fast path):
 
@@ -91,7 +97,8 @@ div.reads(num.a, num.b);
 
 ## Common mistakes an LLM makes here
 
-1. Writing `int<32> p = a * b;` for two 32-bit operands — **truncates**. Use `int<64> p`.
+1. Writing `int<32> p = a * b;` for two 32-bit operands — **truncates** (from 3.5.3 with the
+   warning "This product can reach ... it wraps before it is used"). Use `int<64> p`.
 2. Writing `x / y` or `x % y` for runtime `y` — not synthesizable; reach for
    `std.math.Divide`. (Constant `y` is fine.)
 3. Writing `x << n` / `x >> n` for runtime `n` — not synthesizable; build a barrel shifter.
