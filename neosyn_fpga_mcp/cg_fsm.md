@@ -32,7 +32,7 @@ task Seq1011 {                       // overlapping "1011" sequence detector
 }
 ```
 
-Verified: bytecode sim 8/8 + yosys **REAL** (18 cells) + iverilog elaborates. It
+Verified: bytecode sim, all 16 checks (8 vectors x 2 outputs) + yosys **REAL** (18 cells) + iverilog elaborates. It
 synthesizes to real sequential logic — flip-flops for the state, a mux tree for
 the transition.
 
@@ -128,9 +128,9 @@ to confirm it maps to real flip-flops (`verdict: REAL`, not FOLDED/SUSPECT).
 - **Correct value but one cycle late / the wrong cycle:** you published a
   just-computed *next* state — publish the current state before transitioning
   (rule 1).
-- **`operator == is undefined for the argument types bool and uN`:** you compared
-  a `bool` with an integer (`b == 1`). It now evaluates correctly, but prefer
-  `if (b)` / `if (!b)` for a bool, and reserve `==` for same-typed operands.
+- **`The operator == is undefined for the argument types bool and u1`:** you compared
+  a `bool` with an integer (`b == 1`). From 3.5.3 this is a blocking error: write
+  `if (b)` / `if (!b)`, and turn a number into a bool with `x != 0`.
 - **The machine wedges in one state:** a transition arm is missing or a branch is
   unreachable — print `scode` and check the transition table covers every
   (state, input) pair.
