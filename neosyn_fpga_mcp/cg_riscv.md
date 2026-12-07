@@ -15,9 +15,14 @@ Everything here is proven on **both backends** — the bytecode simulator
 
 ## What the design is
 
-A complete **single-cycle RV32IM integer core** with a **loadable program**.
+A complete **two-stage RV32IM integer core** with a **loadable program**.
 
-- One task, `Rv32iCpu`, holds the whole datapath. The full RV32I base ISA is
+- One task, `Rv32iCpu`, holds the whole datapath. FETCH registers the instruction
+  word (tagged with its address) one clock ahead; EXECUTE decodes it, reads the
+  registers, runs the ALU and the data memory and writes back in one clock.
+  Clocks per instruction: 1 (ALU, load, store, branch not taken, LUI/AUIPC), 2
+  (taken branch, JAL, JALR), 3 (multiply), 34 (divide); a multi-cycle
+  instruction holds the PC. The full RV32I base ISA is
   implemented: ALU reg/imm, LUI, AUIPC, all branches (BEQ/BNE/BLT/BGE/BLTU/BGEU),
   JAL/JALR, and the complete load/store width set (LW/LH/LHU/LB/LBU, SW/SH/SB).
   Plus the **M extension** (MUL/MULH/MULHSU/MULHU, DIV/DIVU/REM/REMU). FENCE/
@@ -40,10 +45,11 @@ Programs proven on it:
 - **Rv32iRecFib_test** — recursive `fib(0..7)` with a real stack (per-frame
   `ra`/`s0` spill, `sp` grows down, re-entrant calls). Exercises the full
   RISC-V calling convention — the basis for running compiled C.
-- **Rv32iMemcpy / Rv32iStrlen / Rv32iGcd / Rv32iCrc8 / Rv32iMulDiv** — a library
-  of small real programs (block copy, string length, Euclid's GCD by
-  subtraction, bitwise CRC-8, and the M-extension mul/div/rem). Each is just a
-  ROM driver + checker on the one core — no datapath copy.
+- **Rv32iMemcpy / Rv32iStrlen / Rv32iGcd / Rv32iCrc8 / Rv32iMulDiv /
+  Rv32iMatmul / Rv32iFenceCsr** — a library of small real programs (block copy,
+  string length, Euclid's GCD by subtraction, bitwise CRC-8, the M-extension
+  mul/div/rem, a 3x3 matrix multiply, FENCE/CSR no-ops). Each is just a ROM
+  driver + checker on the one core — no datapath copy.
 
 ---
 
@@ -55,8 +61,9 @@ C⏚ ports are **synchronous**: a port read sees the value written on the
 makes it inherently multi-cycle/pipelined. Keep fetch→decode→execute→writeback
 in one `loop()` operating on **local variables**; the only sequential state is
 `pc`, the register file, `imem`, and `dmem` (task fields). This gives true
-single-cycle semantics. (A *pipelined* CPU is the opposite choice — then a task
-network is the right tool, and the cross-task latency is the pipeline.)
+single-cycle semantics. The reference core adds its second stage the same way:
+the fetched word `ir` is one more task field, still in one `loop()`. (A task
+network is the other choice — then the cross-task latency is the pipeline.)
 
 ### 2. Shift by a runtime amount ⇒ barrel-shifter mux tree
 C⏚ has no shift-by-a-variable. Build it from literal power-of-two shifts gated
@@ -110,7 +117,7 @@ if (sbo[1]) { data = data << 16; mask = mask << 16; }
 dmem[addr >> 2] = (word & ~mask) | data;   // other bytes survive
 ```
 
-### 6. Multiply ⇒ wide product; divide ⇒ unrolled shift-subtract (no `/`)
+### 6. Multiply ⇒ wide product; divide ⇒ shift-subtract (no `/`)
 C⏚ **rejects `/` and `%` by a run-time divisor** (there is no hardware divider; a constant divisor is fine) — `cg_suggest_for_error`
 points a division rejection at the bit-serial divide recipes. For a *multiply*,
 compute in a double-width type and take the slice:
@@ -131,6 +138,12 @@ for (k = 0; k < 32; k = k + 1) {
 ```
 Avoid `>> k`/`<< k` with the loop index even though the loop unrolls — stick to
 literal shifts so it can never degrade to a (rejected) shift-by-variable.
+The unrolled form is 32 subtractors in a row, one long combinational path: in the
+reference core it was 111 of the 129 ns critical path and half the LUTs. The core
+now does ONE iteration of the loop body per clock (a `div_busy` flag, a bit
+counter, the PC held: 34 clocks per divide), and multiplies in 3 clocks (operands
+registered, then the product, then write-back) to keep the DSP off the execute
+path. Unroll only when the clock rate does not matter.
 
 ### 7. Loadable program ⇒ count-prefixed boot stream over a push port
 To decouple a program/config blob from the datapath (so one core runs many
@@ -212,7 +225,10 @@ cg-ip-cores/RISC-V/
     decode/ImmDecode.cg       cpu/Rv32iCore_test.cg      (instruction self-test)
     regfile/RegisterFile.cg   cpu/Rv32iSort_test.cg      (bubble sort)
                               cpu/Rv32iRecFib_test.cg    (recursive Fibonacci)
-  tools/rvasm.py  fib_selftest.s  sort_demo.s  recfib.s
+                              cpu/Rv32i*_test.cg         (the other programs)
+    core/Rv32imCore.cg        (a separate multi-cycle RV32IM core for block RAM;
+                               runs clang-compiled C; see core/README.md)
+  tools/rvasm.py  fib_selftest.s  sort_demo.s  recfib.s  ...
   run_tier_atoms.sh           (Tier 0/1 atoms + Tier 4 CPU programs + Verilog elab)
 ```
 Regression gate: `bash run_tier_atoms.sh` — bytecode-simulates every atom and
