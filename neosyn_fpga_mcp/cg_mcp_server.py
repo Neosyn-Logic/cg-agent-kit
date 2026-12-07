@@ -1621,7 +1621,7 @@ _DOCS = {
                 "Core C⏚ language knowledge pack: mental model, types, ports, "
                 "structs/enums/generics, stdlib, and first-draft gotchas."),
     "riscv":   (_HERE / "cg_riscv.md",
-                "The C⏚ RV32I reference CPU: the loadable single-cycle core, its "
+                "The C⏚ RV32IM reference CPU: the loadable two-stage core, its "
                 "demo programs, and the reusable patterns for building CPU-shaped "
                 "hardware in Cg (barrel shifter, signed/unsigned widening, sub-word "
                 "load/store, boot-stream program loading, testbench capture)."),
@@ -3699,12 +3699,12 @@ def cg_docs(topic: str = "", section: str = "") -> dict:
     context is compacted, fetch the section you need, not the whole topic.
     Topics:
     'context' (the core C⏚ language pack — load before writing any Cg);
-    'handshakes' (port protocols push/stream/confirm, back-pressure, and the
+    'handshakes' (port protocols bare/push/stream, back-pressure, and the
     pacing gotcha when feeding a registered built-in — read before wiring a
     network); 'arithmetic' (what *, /, %, <<, >> synthesize to and when they
     need a std.math built-in or a barrel shifter — read before writing
-    math); and 'riscv' (the worked RV32I CPU reference: the loadable
-    single-cycle core and the reusable patterns for CPU-shaped hardware in
+    math); and 'riscv' (the worked RV32IM CPU reference: the loadable
+    two-stage core and the reusable patterns for CPU-shaped hardware in
     Cg — barrel shifter, signed/unsigned widening, sub-word load/store,
     count-prefixed boot-stream program loading, and the lossless-capture /
     address-filtered testbench patterns — read when building or extending a
