@@ -57,8 +57,9 @@ The protocol is taken from the ports themselves — connect `stream` to `stream`
 that writes both operands and reads the product in the same `loop()`, the read waits in
 the same cycle for an answer the built-in gives only later: it **deadlocks**. Measured on
 3.6.0: `generate` says Success, and the simulation times out with no product at all, even
-with the source paced by `idle(8)`. The compiler's "add `fence;`" error (see below) does
-not catch a built-in peer. A `fence;` after the two writes ends the hang, but a `push`
+with the source paced by `idle(8)`. In 3.6.0 the compiler's "add `fence;`" error (see below)
+does not catch a built-in peer; releases after 3.6.0 refuse it with that error, naming the
+second operand write. A `fence;` after the two writes ends the hang, but a `push`
 source that keeps sending while the bridge waits then loses vectors (measured `-6, -4, 6`
 instead of `-6, -6, -4, 0, 6, 14`).
 
@@ -147,7 +148,7 @@ data.read();`): the server sees the request only after that cycle, so it deadloc
 in the same cycle for the answer to `addr.write(...)` ... this never completes (deadlock). Fix:
 add `fence;` on a new line right after `addr.write(...)`". From 3.6.0 this also covers a FIFO, a
 sub-network or another file's task on the path, and no longer refuses bare ports (a bare read
-never waits). A `std.math` built-in as the server is not caught (see the pacing gotcha).
+never waits). A `std.math` built-in as the server is not caught in 3.6.0; later releases refuse it too (see the pacing gotcha).
 
 ## Streaming reductions (emit once per group) — read streams UNCONDITIONALLY
 
