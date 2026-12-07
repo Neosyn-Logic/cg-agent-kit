@@ -16,7 +16,7 @@ distribution and is absent from the open-source compiler; `cg_capabilities`
 probes this host and tells you which backend to use. Where it exists it is the
 default and the right choice — `simulator="iverilog"` is a slower Verilog-level
 cross-check, not the everyday tool. `cg_docs("riscv")` returns a worked CPU reference — the loadable
-single-cycle RV32I core plus reusable patterns for CPU-shaped hardware (barrel
+RV32IM core plus reusable patterns for CPU-shaped hardware (barrel
 shifter for runtime shifts, unsigned vs signed compares, sub-word
 load/store, count-prefixed boot-stream program loading, lossless-capture
 testbenches); read it before building a processor, decoder, datapath, or stack
@@ -159,8 +159,8 @@ chained product) is the single most common bug — it overflows and the result
 saturates to garbage.
 
 **Always multiply through this helper — never hand-roll the shift.** Note a
-value-returning function MUST be declared `const` (a non-const one compiles to
-"no body" and fails at runtime):
+value-returning function MUST be declared `const` (a non-const one is refused: "A
+value-returning function must be declared 'const'"):
 
 ```cg
 const int<32> fxmul(int<32> x, int<32> y) {
@@ -195,10 +195,13 @@ out u4 count;         // bare (no qualifier) — a plain wire, valid every cycle
 On compilers after 3.5.2, `in`, `out`, `sync`, `ack` and `ready` may also be names
 (`in push u8 in;`, `out push bool ack;`, `u8 sync = x.read();`) — except that `ready` is
 never a port, field or enum-literal name (`x.ready` is the handshake test). On 3.5.2 or
-older they are reserved: name ports `din`/`dout`/`acked`.
+older they are reserved: name ports `din`/`dout`/`acked`. `const` is never a name. A port
+named with a Verilog or VHDL keyword (`in`, `edge`, `wire`, `next`, `sll`, ...) compiles
+with a warning from 3.6.0: the generated VHDL renames it (`in` -> `in_v`) while the
+Verilog keeps it, so the two port lists differ. Prefer `din`/`dout`.
 
 After 3.5.2 a BARE output may also be written with `=` (`sum = acc;` is `sum.write(acc);`).
-A `push`/`stream`/`confirm` output needs `.write(v)` — `=` there is refused (it sends no
+A `push`/`stream` output needs `.write(v)` — `=` there is refused (it sends no
 value). `.write()` works everywhere and on every compiler.
 
 Interfaces (a port chooses how producer and consumer synchronize):
@@ -208,7 +211,8 @@ Interfaces (a port chooses how producer and consumer synchronize):
 | *(bare)*   | none             | a value that is valid every cycle          |
 | `push`     | valid only       | fire-and-forget, producer-driven           |
 | `stream`   | valid + ready    | the consumer may stall the producer        |
-| `confirm`  | valid + ack      | the producer needs delivery confirmation   |
+
+`confirm` (valid + ack) is refused: "`confirm` is not supported ... Use `stream`".
 
 Read and write with `.read()` and `.write(v)` (use the parentheses):
 
@@ -493,9 +497,8 @@ network Top {
 ```
 
 Each `new Foo<...>()` is a separate specialized instance; parameters are
-compile-time, no runtime cost. Compare a `uint<W>` value against an `int`
-*parameter* (as above); do not cast inside an `assert` and compare to the
-literal — the comparison resizes to a default width and the mask is lost.
+compile-time, no runtime cost. Comparing a `uint<W>` value against an `int`
+parameter (as above) or a literal both work.
 
 ---
 
@@ -656,8 +659,9 @@ the sim log. A passing `cg_simulate` (ok: true) means the asserts held.
    enum's underlying width. For a cross-actor link, share the enum via a `bundle`
    so both sides name the same type. (Older notes saying enums can't be ports are
    stale.)
-6. **Don't cast inside an `assert` and compare to a wide literal** — pass the
-   expected value as a parameter/constant of the right width.
+6. **A cast inside an `assert` keeps its mask.** `assert((uint<W>) 0xFFFF == 0xF)` and
+   `assert((u4) x == 0xF)` with `u8 x = 0xFF` pass on Fast Sim, iverilog and GHDL
+   (measured on 3.6.0). Older notes saying the mask is lost there are stale.
 7. **Width is strict** — storing a wider VARIABLE needs a cast (`(u8) w`), an
    error from 3.5.3. Arithmetic wraps at the target: `c = c + 1;` on a `u8` is
    fine. A `bool` compares only with a `bool`: write `if (flag)` / `!flag`, never
@@ -742,6 +746,12 @@ the sim log. A passing `cg_simulate` (ok: true) means the asserts held.
     `ready` signals: it simulates, but `cg_generate_verilog` refuses it (from 3.5.3). Put a
     `std.fifo.SynchronousFIFO({size: 4, ...})` on one link, or make the answer `push` and send
     one request at a time. See `cg_docs("handshakes")`.
+    Never wait for the answer in the cycle that sends the request (`c.write(1); u8 v = r.read();`
+    on `push`/`stream` ports): the peer sees the request only after that cycle, so it deadlocks.
+    Put `fence;` right after the write. The compiler refuses it ("... this never completes
+    (deadlock). Fix: add `fence;` ..."); from 3.6.0 also with a FIFO, a sub-network or another
+    file's task in between, and no longer on bare ports (a bare read never waits). A `std.math`
+    built-in as the peer is NOT caught: measured on 3.6.0, it hangs with no output at all.
 
 ---
 
