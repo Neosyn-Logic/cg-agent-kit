@@ -33,9 +33,10 @@ Key facts:
   written simply carries no value that cycle; there is nothing to keep alive.
 - A `stream` output blocks the writing actor until the consumer is `ready`. That
   back-pressure is your friend — it paces the whole chain automatically (see below).
-- `out stream` between two ordinary tasks **sample-holds** the last value; if you need a
-  fresh value pushed every cycle, use `out push`. (A fast producer feeding a slow
-  consumer needs a FIFO — see below.)
+- A `stream` value is delivered once: each `read()` takes the next written value, never
+  a repeat (measured: 3 writes, 3 reads, `10 11 12`). A fast producer feeding a slow
+  consumer is paced by it; to let both run at their own rates, put a FIFO between them
+  (see below).
 
 ## Connecting instances
 
@@ -53,9 +54,13 @@ The protocol is taken from the ports themselves — connect `stream` to `stream`
 
 `std.math.Multiply` and `std.math.Divide` are **registered with no input FIFO**
 (latency ≥ 1, `stream` handshake). If you feed such a built-in from a **single task**
-that reads both operands and then reads the product in the same `loop()`, the
-non-buffered 1-cycle handshake will **silently drop a vector** — the sim produces the
-wrong sequence (e.g. `30, -7, …` where `-20` is missing), not a crash.
+that writes both operands and reads the product in the same `loop()`, the read waits in
+the same cycle for an answer the built-in gives only later: it **deadlocks**. Measured on
+3.6.0: `generate` says Success, and the simulation times out with no product at all, even
+with the source paced by `idle(8)`. The compiler's "add `fence;`" error (see below) does
+not catch a built-in peer. A `fence;` after the two writes ends the hang, but a `push`
+source that keeps sending while the bridge waits then loses vectors (measured `-6, -4, 6`
+instead of `-6, -6, -4, 0, 6, 14`).
 
 **Wrong** — one task bridging a two-input built-in:
 ```cg
@@ -63,7 +68,7 @@ bridge = new task {
     void loop() {
         mul.a.write(a.read());
         mul.b.write(b.read());
-        p.write(mul.p.read());   // races the next iteration's writes → drops data
+        p.write(mul.p.read());   // waits in the same cycle for the product → deadlock
     }
 };
 ```
@@ -136,6 +141,14 @@ core.reads(fifo.dout);
 or make the answer `push` (`out push u8 data;` in the server, `in push u8 data;` in the client)
 and send the next request only after reading the answer.
 
+Either way, never read the answer in the cycle that sends the request (`addr.write(a); u8 d =
+data.read();`): the server sees the request only after that cycle, so it deadlocks. Put
+`fence;` right after the write. The compiler refuses the same-cycle shape: "`data.read()` waits
+in the same cycle for the answer to `addr.write(...)` ... this never completes (deadlock). Fix:
+add `fence;` on a new line right after `addr.write(...)`". From 3.6.0 this also covers a FIFO, a
+sub-network or another file's task on the path, and no longer refuses bare ports (a bare read
+never waits). A `std.math` built-in as the server is not caught (see the pacing gotcha).
+
 ## Streaming reductions (emit once per group) — read streams UNCONDITIONALLY
 
 A reduction consumes N inputs and emits one result (a dot product, a running sum, a
@@ -197,9 +210,10 @@ carry it as a `const`/parameter rather than a stream.
 
 - **Sim deadlocks / "timed out after N cycles":** a `stream`/built-in consumer is
   waiting on `valid` that never comes, or a producer is blocked on `ready` that never
-  rises — check that every instance is actually connected and driven.
-- **Sim runs but values are wrong/short by one:** the pacing gotcha above — a
-  non-buffered built-in fed too fast. Use feeder/sink or `idle()`.
+  rises — check that every instance is actually connected and driven, and that no task
+  reads an answer in the same cycle it writes the request (add `fence;` after the write).
+- **Sim runs but values are missing:** a `push` source sending while its consumer is
+  busy (a bridge task with a `fence;`, see the pacing gotcha). Use feeder/sink or `idle()`.
 - **A reduction is correct on the first group but wrong on later ones:** a `push` input is
   being read conditionally (once per group) — `push` has no back-pressure, so the skipped
   values are lost. Make it a `stream` (its handshake paces the conditional read), or read
