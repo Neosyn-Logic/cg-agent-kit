@@ -808,6 +808,18 @@ class TestAuthoringHints(unittest.TestCase):
         s = self._hint("Couldn't resolve reference to Instantiable 'MissingSibling'.")
         self.assertIn("package_dir", s["hint"])
 
+    def test_unconnected_input_is_an_error(self):
+        s = self._hint("AccumTest.cg:3: Connectivity: input port 'd' of 'dut' is not connected; "
+                       "the generated HDL ties it to 0, which in a design is almost always a "
+                       "forgotten wire. Connect it, e.g. `dut.d.reads(src.out);`.")
+        self.assertIn("ERROR, not a warning", s["hint"])
+
+    def test_unresolved_named_import(self):
+        # the import line of a sibling that was not sent: same cause, same fix
+        s = self._hint("Couldn't resolve reference to Named 'com.acme.dsp.Accum'.")
+        self.assertIn("package_dir", s["hint"])
+        self.assertIn("NOT the problem", s["hint"])
+
     def test_hdl_generation_blocked_by_compile_errors(self):
         # Both spellings: the CLI's and the LSP handler's.
         for msg in ("Error: Cannot generate HDL for Foo.cg: 2 compile error(s) "

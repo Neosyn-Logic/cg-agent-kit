@@ -2041,13 +2041,25 @@ _FAIL_HINTS = [
      "spells a fixed width WITHOUT brackets (`u8`, `u16`, `i32`) and a "
      "PARAMETRIC width with them on the long name (`uint<W>`, `int<W>`). "
      "`u<8>` is neither — write `u8`, or `uint<W>` if W is a parameter."),
-    (re.compile(r"Couldn't resolve reference to Instantiable '([\w.]+)'", re.I),
+    # `Named` is the same miss seen from an `import` line (it comes FIRST, before the `new`):
+    # AccelOne bench 12-17, a model lost 15 steps moving the import around -- its place was fine.
+    (re.compile(r"Couldn't resolve reference to (?:Instantiable|Named) '([\w.]+)'", re.I),
      None,
-     "the entity being instantiated is not visible to the compiler. A "
+     "the entity (or bundle) being imported or instantiated is not visible to the "
+     "compiler -- where the `import` sits is NOT the problem, at the top of the file "
+     "and inside the network body both work. A "
      "same-package sibling is a SEPARATE FILE on disk that this call never "
      "sent — pass `package_dir` (the directory holding the sibling .cg files) "
      "so they are compiled together, or inline the entity in `source`. Check "
      "the spelling, and that the sibling declares the same `package` (or none)."),
+    # AccelOne bench 12-17: models read this as a lint warning and moved on; generation fails on it.
+    (re.compile(r"Connectivity: input port '(\w+)' of '(\w+)' is not connected", re.I),
+     None,
+     "this is an ERROR, not a warning: generation stops here. Every input port of "
+     "an instance in a network must be driven -- from another instance's output "
+     "(`dut.d.reads(src.out);`) or from an input of the network itself "
+     "(`dut.reads(din);` for its first input). In a test, add a stimulus task that "
+     "drives it rather than leaving it open."),
     (re.compile(r"Cannot generate HDL for .*: \d+ compile error|"
                 r"No IR files generated", re.I),
      None,
