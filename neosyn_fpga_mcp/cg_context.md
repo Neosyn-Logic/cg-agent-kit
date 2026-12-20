@@ -611,6 +611,13 @@ The driver writes `Vectors.IN[i]` and the monitor asserts against `Vectors.EXP[i
 pass `package_dir` so the bundle's file resolves. Regenerate it whenever the
 reference changes.
 
+**Index an expected array the way its generator wrote it.** A vector array has one entry
+per value its generator writes: `EXP[N]` above has one entry per input, so the monitor reads
+`Vectors.EXP[i]` with the same `i` as the driver. An `EXP` with one entry per output (a dot
+product per neuron) is NOT indexed per term. An index past the end is a check-time error
+("index 783 is out of range for 'y' (2 entries, 0..1)") when it is a constant or a `for` index with
+constant bounds, and a failed simulation ("Array index out of range") when it is a run-time counter.
+
 **Monitor form** — a `finished` flag plus `terminate`, for networks:
 
 ```cg
