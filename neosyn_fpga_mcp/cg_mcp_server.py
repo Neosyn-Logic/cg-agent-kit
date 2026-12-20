@@ -343,6 +343,33 @@ def _run_cmd(cmd: list, *, timeout: float | None = None, **kwargs) -> subprocess
 
 
 _VCD_KEEP_MAX = 20 * 1024 * 1024  # a longer waveform is not copied out of the temp dir
+_VCD_KEEP_RUNS = 20               # at most this many run_* folders are kept ...
+_VCD_KEEP_SECONDS = 24 * 3600     # ... and none older than this
+
+
+def _prune_traces(keep: Path, current: Path) -> None:
+    """Bound cg_mcp_traces/: drop run_* folders older than 24 h, then the oldest ones beyond 20.
+    `current` (the run being returned) is never deleted. Best effort: an OSError is ignored."""
+    try:
+        runs = [d for d in keep.glob("run_*") if d.is_dir() and d != current]
+        now = time.time()
+        aged = []
+        for d in runs:
+            try:
+                aged.append((d.stat().st_mtime, d))
+            except OSError:
+                pass
+        aged.sort(key=lambda t: t[0])
+        fresh = []
+        for m, d in aged:
+            if now - m > _VCD_KEEP_SECONDS:
+                shutil.rmtree(d, ignore_errors=True)
+            else:
+                fresh.append(d)
+        for d in fresh[:max(0, len(fresh) - (_VCD_KEEP_RUNS - 1))]:
+            shutil.rmtree(d, ignore_errors=True)
+    except OSError:
+        pass
 
 
 def _keep_vcd(out: str, sink: dict) -> None:
@@ -357,9 +384,11 @@ def _keep_vcd(out: str, sink: dict) -> None:
             return
         keep = Path(tempfile.gettempdir()) / "cg_mcp_traces"
         keep.mkdir(parents=True, exist_ok=True)
-        dst = Path(tempfile.mkdtemp(prefix="run_", dir=keep)) / src.name
+        run_dir = Path(tempfile.mkdtemp(prefix="run_", dir=keep))
+        dst = run_dir / src.name
         shutil.copyfile(src, dst)
         sink["vcd"] = str(dst)
+        _prune_traces(keep, run_dir)
     except OSError:
         pass
 
@@ -379,11 +408,13 @@ def _trace_rows(out: str) -> list:
 
 
 def _run(subcmd: str, source: str, flags: list | None = None,
-         extra_files: dict | None = None, timeout: int = 60, sink: dict | None = None):
+         extra_files: dict | None = None, timeout: int = 60, sink: dict | None = None,
+         stem: str | None = None):
     """Write `source` (+ any extra_files) into an ISOLATED temp dir — the
     compiler scans sibling .cg files, so it must see only what we give it —
     then run the jar as `<subcmd> <src> <flags...>` (the CLI wants the path
-    first). Returns (rc, combined_output, timed_out, src_path)."""
+    first). `stem` names the temp file (default: the first entity). Returns
+    (rc, combined_output, timed_out, src_path)."""
     usage = _source_usage_error(source)
     if usage:
         return 2, f"[cg-kit] {usage}", False, ""
@@ -392,7 +423,7 @@ def _run(subcmd: str, source: str, flags: list | None = None,
             f"cg-language-server.jar is not usable: {jar_check()['detail']}")
     work = Path(tempfile.mkdtemp(prefix="cg_mcp_"))
     try:
-        src = work / f"{_entity_name(source)}.cg"
+        src = work / f"{stem or _entity_name(source)}.cg"
         src.write_text(source)
         for name, content in (extra_files or {}).items():
             p = work / name
@@ -1231,7 +1262,11 @@ def generate(source: str, target: str = "verilog",
         rc, out, _, _ = _run("generate", source,
                              flags=["--target", target, "--output", str(out_dir)]
                                    + (["--top", top] if top else []),
-                             extra_files=extra_files)
+                             extra_files=extra_files,
+                             # --top keeps every file whose text names the top's file; the header
+                             # says `Source : <file>.cg`, so a file named after ANOTHER entity
+                             # kept that entity's .v too. Name the temp file after the top.
+                             stem=(re.sub(r"\W", "", top.split(".")[-1]) or None) if top else None)
         diags = _diagnostics(out)
         ext = ".v" if target == "verilog" else ".vhd"
         rel = [str(f.relative_to(out_dir)) for f in sorted(out_dir.rglob(f"*{ext}"))]
