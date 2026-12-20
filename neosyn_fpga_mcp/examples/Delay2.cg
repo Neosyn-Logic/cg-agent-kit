@@ -1,0 +1,26 @@
+package com.example;
+
+// Delay2 -- outputs are matched in WRITE order, not per cycle. This task writes y on EVERY
+// cycle, so y lists every write: the two zeros of the empty pipeline come first, then the
+// input delayed by two cycles. Leave the zeros out ([5, 6]) and vector 0 is checked
+// against the first write (0): "expected 5 -> 0".
+task Delay2 {
+  properties {
+    test: {
+      a: [5, 6, 7, 8],
+      y: [0, 0, 5, 6]
+    }
+  }
+
+  in push u8 a;
+  out push u8 y;
+
+  u8 d1 = 0;
+  u8 d2 = 0;
+
+  void loop() {
+    y.write(d2);
+    d2 = d1;
+    d1 = a.read();
+  }
+}

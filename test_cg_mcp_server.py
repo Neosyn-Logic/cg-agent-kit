@@ -3342,5 +3342,22 @@ class TestATimeoutKillsTheWholeProcessGroup(unittest.TestCase):
         self.assertEqual(calls, [], "subprocess calls outside _run_cmd, at these lines")
 
 
+@unittest.skipUnless(JAR_OK, "compiler jar not built")
+class TestSimulateTrace(unittest.TestCase):
+    """T354/T357: trace rows and the kept waveform come back as structured fields; the two
+    write-order examples pass (needs a jar with the T351 fix and --dump-trace)."""
+
+    def test_dottile_trace_and_vcd(self):
+        src = (cg._EXAMPLES_DIR / "DotTile.cg").read_text()
+        r = cg.simulate(src, trace=7)
+        self.assertTrue(r["ok"], r)
+        self.assertIn([5, "y", 110], r["trace"])
+        self.assertTrue(os.path.isfile(r["vcd_path"]))
+
+    def test_delay2_passes(self):
+        r = cg.simulate((cg._EXAMPLES_DIR / "Delay2.cg").read_text())
+        self.assertTrue(r["ok"], r)
+
+
 if __name__ == "__main__":
     unittest.main()

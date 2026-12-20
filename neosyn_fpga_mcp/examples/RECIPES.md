@@ -56,6 +56,8 @@ Cell counts are the coarse word-level yosys stat (`proc; flatten; opt; stat`).
 | `BitFieldDecode` | extract a bit field from a word and sign-extend it | bitfield, extract, sign-extend, decode, immediate, slice | 123 cells |
 | `Tee2` | EXPLICIT 1->2 replicator, for when the two branches must diverge (a bare push fan-out already broadcasts correctly — don't add a Tee to fix one) | tee, fanout, replicate, split, broadcast, fork | 33 cells |
 | `Clamp` | saturate/clip a value to a [lo,hi] range (overflow guard) | clamp, saturate, clip, limit, min, max, range | 410 cells |
+| `DotTile` | STANDALONE task with `test:` vectors: `setup()` counter, 4-word groups over 3 push inputs, one output per group (first write at cycle 5) | dot, tile, standalone, test-vectors, setup, latency, write-order, multi-word | sim✓ 3 checks |
+| `Delay2` | a task that writes EVERY cycle: its output vector lists every write, zeros included (outputs match in WRITE order) | delay, write-order, test-vectors, pipeline, zeros, vector | sim✓ 4 checks |
 | `Lerp` | linear interpolation y = a+(b-a)·t, Q16.16 (blend/ramp/crossfade) | lerp, interpolate, blend, mix, crossfade, ramp | 6735 cells |
 | `Lfsr` | pseudo-random bits/bytes per cycle (PRBS, scrambler, dither, cheap counter) — maximal-length Galois LFSR, period PROVEN by running it | lfsr, prbs, prng, pseudo-random, galois, maximal-length, scrambler, test-pattern, dither | 12 cells |
 | `PriorityEncoder` | first set bit -> index + valid (interrupt controller, free list, normaliser, the encode step of any arbiter) | priority-encoder, first-set-bit, find-first, one-hot-to-binary, interrupt, allocator, leading-zero | 22 cells |

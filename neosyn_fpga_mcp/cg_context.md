@@ -565,6 +565,20 @@ task SimpleAdder {
 }
 ```
 
+**Rule: an output vector lists the values the task writes, in write order, one entry per write and not one per cycle.**
+A task that writes every cycle lists every write, zeros included; a missing write shows as
+`port y [vector 0] expected 5 -> 0` then `Assertion failed: ... y == 5 -- y = 0 (0x0), 5 = 5 (0x5)`.
+Minimal passing example (`cg_example Delay2`, 4 checks): `a: [5, 6, 7, 8], y: [0, 0, 5, 6]` on a task that
+writes `y` from a 2-deep register chain every cycle. A STANDALONE task with `setup()`, a counter and
+4 words per result is `cg_example DotTile` (3 checks; its first write is at cycle 5, not 0).
+
+**Known issue (until T351 is released): `test:` vectors on a task with `setup()` lose vector 0 in releases
+up to 3.6.0** (symptom: `port y [vector 0] expected 110 -> 0x13`, every read one entry late).
+Workaround: initialise state in declarations (`int<32> acc = 0;`), not in `setup()`.
+
+To see the ports cycle by cycle: `cg_simulate(..., trace=N)` returns `trace` = `[[cycle, port, value], ...]`
+(CLI: `simulate <file.cg> --dump-trace N`, rows `cycle,port,value`, unsigned decimal) and `vcd_path`.
+
 **Outputs are matched in WRITE order, not cycle by cycle.** An output port's
 vector lists the values the task writes to it, in order: vector i is the i-th
 write, in whatever cycle it happens. So a design with latency (a line buffer, a

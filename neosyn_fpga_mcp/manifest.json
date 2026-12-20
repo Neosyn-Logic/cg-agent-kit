@@ -1454,6 +1454,55 @@
         "yosys_cells": 65
       },
       "note": "THE TRICK IS THE RUNNING SUM: the window only changes by one sample per cycle, so `acc = acc - (the sample leaving) + (the new one)` is one add and one subtract regardless of N — O(1) arithmetic with O(N) storage, in a circular buffer indexed by a wrapping write pointer (a runtime array index, as in RegisterFile). This block is Accumulator plus a subtraction. READ `win[wp]` BEFORE WRITING IT — `wp` points at the oldest sample AND at the slot the newest goes into, so the wrong line order subtracts the sample you just wrote and the sum drifts forever; the mutation test drops the subtraction entirely and the fixture catches it. `full` IS NOT DECORATION: the buffer starts zero-filled, so for the first N-1 cycles the average is diluted by samples that never existed (the fixture shows the output ramping 1, 3, 7, 12 while the input is already 10, 20, 30, 40) — ignore `avg` until `full`, or preload every slot with the first sample. DIVIDING BY N COSTS NOTHING AND N NEED NOT BE A POWER OF TWO: the compiler folds `acc / 8` to a shift and `acc / 10` or `acc / 3` to a single-cycle reciprocal multiply, so pick the window your signal wants; only a RUNTIME divisor needs std.math.Divide. `acc` must hold N*max(x) or it wraps. The fixture drives a lone 200 into a stream of 80s and pins both halves of the smoothing: the average moves by 20 rather than 120, and vector 19 is the moment the spike slides OUT of the window again (95 -> 80). Verified: bytecode sim 23 vectors / 69 checks + iverilog VALUE sim 69/69 identical + ghdl analyses the VHDL clean + yosys REAL (65 coarse cells: $add/$sub plus the 8-deep register window; 413 cells / 89 FFs after full `synth -flatten`), no inferred latches."
+    },
+    {
+      "name": "DotTile",
+      "kind": "primitive",
+      "family": "testing",
+      "ops": [
+        "accumulate",
+        "counter",
+        "setup"
+      ],
+      "tags": [
+        "dot",
+        "tile",
+        "standalone",
+        "test-vectors",
+        "setup",
+        "latency",
+        "write-order",
+        "multi-word"
+      ],
+      "use_when": "a STANDALONE task with test: vectors: setup() counter, 4-word groups over 3 push inputs, one output per group",
+      "adapt": "change the group length and the arithmetic; list one y entry per WRITE",
+      "verified": {
+        "sim": true,
+        "checks": 3
+      }
+    },
+    {
+      "name": "Delay2",
+      "kind": "primitive",
+      "family": "testing",
+      "ops": [
+        "delay",
+        "register"
+      ],
+      "tags": [
+        "delay",
+        "write-order",
+        "test-vectors",
+        "pipeline",
+        "zeros",
+        "vector"
+      ],
+      "use_when": "a task that writes every cycle: its output vector lists every write, zeros included",
+      "adapt": "change the depth; add one leading zero per register stage",
+      "verified": {
+        "sim": true,
+        "checks": 4
+      }
     }
   ]
 }
