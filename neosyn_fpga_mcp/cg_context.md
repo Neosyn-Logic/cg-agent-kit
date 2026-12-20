@@ -607,6 +607,9 @@ bundle Vectors {
 }
 ```
 
+The driver writes `Vectors.IN[i]` and the monitor asserts against `Vectors.EXP[i]`;
+pass `package_dir` so the bundle's file resolves. Regenerate it whenever the
+reference changes.
 
 **Big tables come from a file (compiler with T369 and later).** For thousands of
 values (test vectors, neural-network weights) do not write literals: put the words
@@ -617,9 +620,6 @@ element is an error; negative values are two's complement (`FFFFFFFF` is -1 in a
 i32). For decimal words write `file("w.txt", dec)`. Errors name the file line and
 the token. Verilog reads it with `$readmemh` from a copy named `<Bundle>_<array>.hex`
 next to the .v: keep the two together (and add the .hex to a Vivado project).
-The driver writes `Vectors.IN[i]` and the monitor asserts against `Vectors.EXP[i]`;
-pass `package_dir` so the bundle's file resolves. Regenerate it whenever the
-reference changes.
 
 **Monitor form** — a `finished` flag plus `terminate`, for networks:
 
