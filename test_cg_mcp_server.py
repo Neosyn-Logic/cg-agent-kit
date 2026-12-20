@@ -3344,3 +3344,38 @@ class TestATimeoutKillsTheWholeProcessGroup(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSynthBundleSibling(unittest.TestCase):
+    """T361: a data-only bundle next to the design must not fail cg_synth, and a yosys error
+    must name its file and say when it is a sibling's."""
+
+    def test_error_names_sibling_file(self):
+        d = pathlib.Path(tempfile.mkdtemp())
+        try:
+            (d / "Top.v").write_text("/**\n * Source     : Top.cg\n */\nmodule Top; endmodule\n")
+            (d / "Data.v").write_text("/**\n * Source     : Data.cg\n */\nreg x;\n")
+            msg = cg._yosys_failure_in_file(
+                f"{d}/Data.v:18: ERROR: syntax error, unexpected TOK_REG",
+                [d / "Top.v", d / "Data.v"], "Top")
+            self.assertIn("Data.cg", msg)
+            self.assertIn("Data.v:18", msg)
+            self.assertIn("sibling file Data.cg", msg)
+            own = cg._yosys_failure_in_file(
+                f"{d}/Top.v:2: ERROR: boom", [d / "Top.v", d / "Data.v"], "Top")
+            self.assertIn("Fix that line in Top.cg", own)
+            self.assertNotIn("sibling", own)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    @unittest.skipUnless(JAR_OK and YOSYS_OK, "needs the jar and yosys")
+    def test_bundle_sibling_is_not_read_by_yosys(self):
+        d = pathlib.Path(tempfile.mkdtemp())
+        try:
+            (d / "Vec.cg").write_text(
+                "package com.example;\nbundle Vec {\n    int<32> x[4] = {1, 2, 3, 4};\n}\n")
+            r = cg.synth(_counter_src(), package_dir=str(d))
+            self.assertTrue(r["ok"], r)
+            self.assertNotIn("TOK_REG", r.get("output", ""))
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
