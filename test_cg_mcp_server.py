@@ -517,6 +517,17 @@ class TestAnUnmatchedSuggestionStillSaysSomething(unittest.TestCase):
                 self.assertFalse(r["ok"])
                 self.assertTrue(r.get("error"), f"bare reply for {m!r}: {r}")
 
+    def test_array_syntax_messages_have_a_recipe(self):
+        """T363/T365: the old trailing-comma text and the bare `[` error get a fix."""
+        r = cg.suggest_for_error("Syntax error: expected curly braces { } for array")
+        self.assertTrue(r["ok"])
+        self.assertIn("TRAILING COMMA", r["hint"])
+        r = cg.suggest_for_error("no viable alternative at input '['")
+        self.assertTrue(r["ok"])
+        self.assertIn("after the NAME", r["hint"])
+        r = cg.suggest_for_error("Syntax error: the array size goes after the NAME, not after the type")
+        self.assertTrue(r["ok"])
+
     def test_a_parse_error_gets_the_parse_advice(self):
         r = cg.suggest_for_error("mismatched input 'foo' expecting ';'")
         if r["ok"]:
