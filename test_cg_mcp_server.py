@@ -381,6 +381,28 @@ class TestDocsCanBeReadOneSectionAtATime(unittest.TestCase):
                 self.assertTrue(r["error"])
                 self.assertIn("Types", r["sections"])
 
+    def test_a_topic_guess_is_case_insensitive_and_finds_a_section(self):
+        """T366: cg_docs('Types') and cg_docs('arrays') were 'unknown topic'."""
+        r = cg.docs("Types")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["section"], "Types")
+        self.assertTrue(cg.docs("CONTEXT")["ok"])
+
+    def test_a_topic_miss_says_what_is_close(self):
+        r = cg.docs("arrays")
+        self.assertFalse(r["ok"])
+        self.assertIn("context/Types", r["mentions"])
+        r = cg.docs("Contxt")
+        self.assertEqual(r["did_you_mean"][0], "context")
+        self.assertIn("context", r["topics"])
+
+    def test_a_section_keyword_miss_names_close_sections(self):
+        r = cg.docs("context", "arrays")
+        self.assertFalse(r["ok"])
+        self.assertIn("Types", r["mentions"])
+        self.assertIn("Types", r["sections"])
+        self.assertIn("arrays", r["error"])
+
     def test_the_index_lists_sections_for_every_topic(self):
         for t in cg.docs()["topics"]:
             with self.subTest(topic=t["topic"]):
