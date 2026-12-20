@@ -1984,6 +1984,16 @@ class TestVerifiedSemantics(unittest.TestCase):
         # ignore it. No findings -> no key.
         self.assertNotIn("lint", cg.check(self.BASE))
 
+    def test_one_warning_channel(self):
+        # T359: lint findings and compiler warnings share the `warnings` key; `lint` is a deprecated alias.
+        bad = self.BASE.replace("void loop() { y.write(a.read()); }",
+                                "void loop() { bool v = a.read(); if (v == 1) { y.write(1); } }")
+        r = cg.check(bad)
+        self.assertIn("bool-compared-to-int", [w.get("rule") for w in r["warnings"]])
+        self.assertEqual([f["rule"] for f in r["lint"]],
+                         [w["rule"] for w in r["warnings"] if w.get("source") == "lint"])
+        self.assertIn("coverage", r)
+
 
 
 class TestProbeDerivedHints(unittest.TestCase):

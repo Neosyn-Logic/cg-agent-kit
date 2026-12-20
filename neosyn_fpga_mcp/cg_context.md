@@ -666,6 +666,7 @@ the sim log. A passing `cg_simulate` (ok: true) means the asserts held.
    error from 3.5.3. Arithmetic wraps at the target: `c = c + 1;` on a `u8` is
    fine. A `bool` compares only with a `bool`: write `if (flag)` / `!flag`, never
    `flag == 1` (an error from 3.5.3; turn a number into a bool with `x != 0`).
+   Comparisons are `bool` and arithmetic is an integer, and there is no implicit conversion either way: write `c ? 1 : 0` (bool to number) and `x == 1` or `x != 0` (number to bool).
 8. **`/` and `%` by any positive compile-time constant just work** (pow2 →
    shift/mask, else a reciprocal multiply — both single-cycle). Only a RUNTIME
    divisor needs the `std.math.Divide` built-in or `cg_example("divide")`
