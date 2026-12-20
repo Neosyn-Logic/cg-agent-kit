@@ -3,9 +3,10 @@ package t;
 // (1-cycle) full-width product, p = a * b. p is int<64> because a 32x32 product
 // overflows 32 bits (the last vector, 46341^2 = 2147488281, is > INT32_MAX).
 //
-// PATTERN: the feeder/sink tasks adapt the network's external `push` ports to the
-// built-in's `stream` (valid+ready) handshake. Because those internal links are
-// `stream`, the multiplier's back-pressure flows all the way to the source and
+// PATTERN: the network's inputs are `stream` (valid+ready), not `push`: Multiply
+// takes a pair only every 3 clocks and has no input FIFO, and a `push` input has no
+// ready, so pairs sent while it is busy would be lost (in the HDL, silently). With
+// `stream` all the way, the multiplier's back-pressure reaches the source and
 // paces the stream automatically. A single task that wrote both operands and read
 // the product would DROP a vector (the built-in is registered with no input FIFO).
 network MulStream {
@@ -17,7 +18,7 @@ network MulStream {
         }
     }
 
-    in push int<32> a, b;
+    in stream int<32> a, b;
     out push int<64> p;
 
     feeder = new task {
