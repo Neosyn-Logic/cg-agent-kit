@@ -630,7 +630,18 @@ per value its generator writes: `EXP[N]` above has one entry per input, so the m
 `Vectors.EXP[i]` with the same `i` as the driver. An `EXP` with one entry per output (a dot
 product per neuron) is NOT indexed per term. An index past the end is a check-time error
 ("index 783 is out of range for 'y' (2 entries, 0..1)") when it is a constant or a `for` index with
-constant bounds, and a failed simulation ("Array index out of range") when it is a run-time counter.
+constant bounds (a read under an `if` or `?:`, or in a loop with `break`/`continue`, is not checked),
+and a failed simulation ("Array index out of range") when it is a run-time counter.
+
+**Big tables come from a file (compiler with T369 and later).** For thousands of
+values (test vectors, neural-network weights) do not write literals: put the words
+in a `.hex` file (hex, one or more per line, `//` comments allowed, no `@address`)
+and write `bundle W { i32 data[25088] = file("w1.hex"); }`. The path is relative to
+the .cg file; the entry count must equal the declared size; a value too wide for the
+element is an error; negative values are two's complement (`FFFFFFFF` is -1 in an
+i32). For decimal words write `file("w.txt", dec)`. Errors name the file line and
+the token. Verilog reads it with `$readmemh` from a copy named `<Bundle>_<array>.hex`
+next to the .v: keep the two together (and add the .hex to a Vivado project).
 
 **Monitor form** — a `finished` flag plus `terminate`, for networks:
 
