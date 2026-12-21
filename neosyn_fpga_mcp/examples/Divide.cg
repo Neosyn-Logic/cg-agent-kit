@@ -7,6 +7,7 @@ task Divide {
     u64 rem = 0; u64 quo = 0;
     for (u6 s = 0; s < 48; s++) {
       rem = (rem << 1) | ((num >> 47) & 1); num = num << 1; quo = quo << 1;
+      // cg-allow longArithmeticChain: a one-cycle combinational function on purpose; for speed put a fence in the loop (one step per cycle)
       if (rem >= dd) { rem = rem - dd; quo = quo | 1; }
     }
     q.write((int<32>) quo);

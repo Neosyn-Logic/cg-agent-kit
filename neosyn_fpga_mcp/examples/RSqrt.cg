@@ -12,6 +12,7 @@ task RSqrt {
     // r = sqrt(x): isqrt of (xv<<16)
     u64 n = ((u64) xv) << 16; u64 res = 0; u64 bit = ((u64) 1) << 46;
     for (u6 s = 0; s < 24; s++) {
+      // cg-allow longArithmeticChain: a one-cycle combinational function on purpose; for speed put a fence in the loop (one step per cycle)
       if (n >= res + bit) { n = n - (res + bit); res = (res >> 1) + bit; }
       else { res = res >> 1; }
       bit = bit >> 2;
@@ -22,6 +23,7 @@ task RSqrt {
     for (u6 t = 0; t < 48; t++) {
       rem = (rem << 1) | ((num >> 47) & 1);
       num = num << 1; q = q << 1;
+      // cg-allow longArithmeticChain: a one-cycle combinational function on purpose; for speed put a fence in the loop (one step per cycle)
       if (rem >= r) { rem = rem - r; q = q | 1; }
     }
     result.write((int<32>) q);
