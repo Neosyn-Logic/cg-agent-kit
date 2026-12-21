@@ -1409,6 +1409,44 @@ def _synth_top(source: str) -> str:
     return _entity_name(source)
 
 
+def _cg_of(v: Path) -> str:
+    """The .cg a generated .v came from (its `Source :` header), else the .v name."""
+    try:
+        m = re.search(r"^\s*\*?\s*Source\s*:\s*(\S+)", v.read_text(errors="replace")[:600], re.M)
+    except OSError:
+        m = None
+    return m.group(1) if m else v.name
+
+
+def _yosys_failure_in_file(yout: str, read_files: list, top: str) -> str | None:
+    """T361: one line naming the file a yosys ERROR is in, and whether it is the design's own.
+    `X.v:18: ERROR: ...` -> 'yosys failed in X.cg (X.v:18): <msg>. <fix>'."""
+    m = re.search(r"([^\s:]+\.v):(\d+):\s*ERROR:\s*(.+)", yout)
+    if not m:
+        return None
+    vname, line, msg = m.group(1), m.group(2), m.group(3).strip()
+    by_name = {p.name: p for p in read_files}
+    p = by_name.get(Path(vname).name)
+    cg = _cg_of(p) if p else Path(vname).name
+    where = f"yosys failed in {cg} ({Path(vname).name}:{line}): {msg}."
+    if p is None:
+        return where
+    # Is the file part of the top's design? top .v, or a module name it mentions, transitively.
+    needed, todo = set(), [top]
+    mods = {q.stem.split(".")[-1]: q for q in read_files}
+    while todo:
+        n = todo.pop()
+        if n in needed or n not in mods:
+            continue
+        needed.add(n)
+        txt = mods[n].read_text(errors="replace")
+        todo += [k for k in mods if k not in needed and re.search(r"\b" + re.escape(k) + r"\b", txt)]
+    if p.stem.split(".")[-1] not in needed:
+        return (f"{where} The error is in sibling file {cg}, not in your design '{top}': "
+                f"pass package_dir with only the files '{top}' needs, or move {cg} out.")
+    return f"{where} Fix that line in {cg} and re-run cg_synth."
+
+
 # yosys synthesis flows: a generic mapping or a vendor FPGA family. `synth`
 # (generic) checks synthesizability portably; the vendor flows map to that
 # family's primitives (LUTs/BRAM/DSP), which is what the model wants when
@@ -1452,9 +1490,20 @@ def synth(source: str, top: str | None = None, extra_files: dict | None = None,
     top = _dut_of(requested_top, source)
     out_dir = Path(tempfile.mkdtemp(prefix="cg_mcp_synth_"))
     try:
+        merged = _merge_pkg(source, package_dir, extra_files)
+        # T361: emit only `top` and what it needs, so a data-only bundle or a broken
+        # sibling .cg in package_dir cannot fail this synth (jars without --top emit all).
+        pruned = _jar_knows_top()
         rc, out, _, _ = _run("generate", source,
-                             flags=["--target", "verilog", "--output", str(out_dir)],
-                             extra_files=_merge_pkg(source, package_dir, extra_files))
+                             flags=["--target", "verilog", "--output", str(out_dir)]
+                                   + (["--top", top] if pruned else []),
+                             extra_files=merged)
+        if pruned and rc != 0:          # e.g. `top` is no entity name: retry with everything
+            shutil.rmtree(out_dir, ignore_errors=True)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            rc, out, _, _ = _run("generate", source,
+                                 flags=["--target", "verilog", "--output", str(out_dir)],
+                                 extra_files=merged)
         diags = _diagnostics(out)
         if rc != 0 or diags:
             # The design never compiled, so yosys was never reached. Say so
@@ -1476,6 +1525,12 @@ def synth(source: str, top: str | None = None, extra_files: dict | None = None,
             for inc in re.findall(r'`include\s+"([^"]+)"', p.read_text(errors="replace")):
                 included.add(Path(inc).name)
         read_files = [p for p in all_v if p.name not in included]
+        # T361: a `bundle`/`unit` .v is an include FRAGMENT (constants, no `module`): it is only
+        # legal inside a module that `include`s it, and yosys fails on it with "unexpected TOK_REG".
+        # Nothing includes it here, so it is dead weight: leave it out and say so.
+        skipped = [p for p in read_files
+                   if not re.search(r"^\s*module\b", p.read_text(errors="replace"), re.M)]
+        read_files = [p for p in read_files if p not in skipped]
         if not read_files:
             return {"ok": False, "stage": "generate", "error": "no synthesizable .v emitted",
                     "diagnostics": diags, "output": _clean(out)}
@@ -1511,6 +1566,7 @@ def synth(source: str, top: str | None = None, extra_files: dict | None = None,
 
         problems = [ln.strip() for ln in yout.splitlines()
                     if re.search(r"\b(ERROR|Warning)\b", ln)]
+        failed_in = _yosys_failure_in_file(yout, read_files, top) if yrc != 0 else None
 
         def _read(p):
             try:
@@ -1547,6 +1603,9 @@ def synth(source: str, top: str | None = None, extra_files: dict | None = None,
         LATCH = ("$dlatch", "$_DLATCH_", "$dlatchsr", "$_DLATCHSR_")
         latches = sum(v for k, v in coarse.items() if k in LATCH)
         warnings = []
+        for p in skipped:
+            warnings.append(f"skipped {_cg_of(p)}: a data-only bundle (no module), not read by "
+                            f"yosys; it only matters inside a design that uses it.")
         if top != requested_top:
             warnings.append(
                 f"requested top '{requested_top}' is a testbench (its constant driver "
@@ -1583,6 +1642,7 @@ def synth(source: str, top: str | None = None, extra_files: dict | None = None,
                 "flow": flow, "timed_out": ytimed, "cells": cells,
                 "arith_ops": arith, "latches": latches, "warnings": warnings,
                 "stat": stat, "problems": problems[:40],
+                **({"message": failed_in} if failed_in else {}),
                 "output": _clean(yout, limit=80)}
     finally:
         shutil.rmtree(out_dir, ignore_errors=True)
