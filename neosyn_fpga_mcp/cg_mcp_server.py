@@ -1869,6 +1869,49 @@ def _doc_sections(text: str) -> list:
     return out
 
 
+def _closest(word: str, names: list, n: int = 3) -> list:
+    """The `n` names closest to `word` (case-insensitive; a substring counts as close)."""
+    import difflib
+    w = word.strip().lower()
+    low = {x.lower(): x for x in names}
+    out = [low[k] for k in low if w and (w in k or k in w)]
+    for k in difflib.get_close_matches(w, list(low), n=n, cutoff=0.4):
+        if low[k] not in out:
+            out.append(low[k])
+    return out[:n]
+
+
+def _keyword_sections(word: str, sections: list) -> list:
+    """Sections whose name or text mentions `word` (a whole-word match, singular or plural),
+    best first: name hits, then by how often the body mentions it."""
+    w = word.strip().lower()
+    if not w:
+        return []
+    stem = w[:-1] if w.endswith("s") and len(w) > 3 else w
+    pat = re.compile(r"\b" + re.escape(stem) + r"s?\b", re.I)
+    scored = []
+    for n, b in sections:
+        hits = len(pat.findall(b))
+        if hits or pat.search(n):
+            scored.append((0 if pat.search(n) else 1, -hits, n, b))
+    scored.sort(key=lambda t: t[:3])
+    return [(n, b) for _, _, n, b in scored]
+
+
+def _docs_miss(what: str, word: str, topic: str, names: list, sections: list) -> dict:
+    """A miss on a topic or a section: the closest 3 names (did-you-mean), the sections that
+    mention the word, and the full list, so the next call is right."""
+    close = _closest(word, names)
+    mention = [n for n, _ in _keyword_sections(word, sections)][:5]
+    msg = f"{what} {word!r} not found"
+    if close:
+        msg += f"; did you mean: {', '.join(repr(c) for c in close)}"
+    if mention:
+        msg += f"; sections that mention it: {', '.join(repr(c) for c in mention)}"
+    return {"ok": False, "error": msg + ". Full list in `" + ("topics" if what == "topic" else "sections") + "`.",
+            "did_you_mean": close, "mentions": mention}
+
+
 def docs(topic: str = "", section: str = "") -> dict:
     """Serve a named markdown knowledge doc. Empty topic -> the index of topics;
     a topic -> its full content; a topic AND a section -> just that `## ` section.
@@ -1896,9 +1939,32 @@ def docs(topic: str = "", section: str = "") -> dict:
         return {"ok": True, "topics": index}
     entry = _DOCS.get(topic.strip().lower())
     if entry is None:
-        return _with_roster({"ok": False,
-                             "error": f"unknown topic {topic!r}",
-                             "topics": list(_DOCS.keys())})
+        # a guess like 'Types' or 'arrays' is usually a SECTION or a keyword, not a topic:
+        # look it up in every doc, and serve it when exactly one section carries the name
+        all_sections = []
+        for k, (dpath, _d) in _DOCS.items():
+            try:
+                all_sections += [(f"{k}: {n}", b, k, n) for n, b in
+                                 _doc_sections(dpath.read_text(errors="replace"))]
+            except OSError:
+                pass
+        want_t = topic.strip().lower()
+        by_name = [t for t in all_sections if t[3].lower() == want_t]
+        if len(by_name) == 1:
+            _, body, k, n = by_name[0]
+            return {"ok": True, "topic": k, "section": n, "content": body,
+                    "note": f"{topic!r} is a section of {k!r}, served from there"}
+        close = _closest(topic, list(_DOCS.keys()))
+        mention = [f"{k}/{n}" for (_, _, k, n) in
+                   [t for t in all_sections if _keyword_sections(topic, [(t[3], t[1])])]][:5]
+        msg = f"topic {topic!r} not found"
+        if close:
+            msg += "; did you mean: " + ", ".join(repr(c) for c in close)
+        if mention:
+            msg += "; sections that mention it (topic/section): " + ", ".join(repr(c) for c in mention)
+        miss = {"ok": False, "did_you_mean": close, "mentions": mention,
+                "error": msg + ". Topics are in `topics`; one part: cg_docs(topic, section=<name>)."}
+        return _with_roster({**miss, "topics": list(_DOCS.keys())})
     path, desc = entry
     try:
         text = path.read_text(errors="replace")
@@ -1917,12 +1983,22 @@ def docs(topic: str = "", section: str = "") -> dict:
     exact = [(n, b) for n, b in sections if n.lower() == want]
     partial = [(n, b) for n, b in sections if want in n.lower()]
     hits = exact or partial
+    if not hits:
+        # keyword fallback: 'arrays' names no heading but one section may be about it
+        kw = _keyword_sections(section, sections)
+        if len(kw) == 1:
+            name, body = kw[0]
+            return {"ok": True, "topic": topic, "section": name, "content": body,
+                    "sections": names,
+                    "note": f"{section!r} matched no heading; this is the one section that mentions it"}
     if len(hits) != 1:
-        why = "no section matches" if not hits else "more than one section matches"
-        return {"ok": False, "topic": topic,
-                "error": f"{why} {section!r} in {topic!r}; pick one of the names in "
-                         f"`sections`.",
-                "sections": names}
+        miss = _docs_miss("section", section, topic, names, sections)
+        if hits:
+            miss["error"] = (f"more than one section matches {section!r} in {topic!r}: "
+                             + ", ".join(repr(n) for n, _ in hits) + ". Pick one name.")
+        else:
+            miss["error"] = miss["error"].replace("not found", f"matches no heading in {topic!r}", 1)
+        return {**miss, "topic": topic, "sections": names}
     name, body = hits[0]
     return {"ok": True, "topic": topic, "section": name, "content": body,
             "sections": names}
