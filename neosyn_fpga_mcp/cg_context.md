@@ -529,6 +529,39 @@ fifo.reads(producer.dout);    // producer.dout -> fifo.din
 consumer.reads(fifo.dout);    // fifo.dout    -> consumer.din
 ```
 
+**RAMs (`std.mem.SinglePortRAM` / `DualPortRAM` / `PseudoDualPortRAM`)** — block RAM, timing measured
+on Fast Sim, iverilog and GHDL. Count clocks from the cycle `c` in which the task writes the address:
+`q` is readable in **cycle c+2** (SinglePortRAM with `addOutputRegister: true`: c+3). A write in
+cycle `w` is stored at the end of `w+1`: a read address written in `w+1` or later sees it. Same
+address read and written in the same clock: PseudoDualPortRAM returns the OLD value; DualPortRAM
+returns the NEW value on the writing port and the OLD one on the other port; SinglePortRAM returns
+the NEW value (OLD with `writeShiftMode: true`). Contents before the first write are undefined
+(0 in Fast Sim, `x` in HDL): write before you read. Wait with `idle(n)`, never two `fence;` in a
+row (that is ONE cycle). Wire positionally in port order: `ram.reads(rd_address, wr_address, data)`
+for PseudoDualPortRAM; `data` ports are `push` (a write stores only when the task writes it):
+
+```cg
+network TestRam {
+    ram = new std.mem.PseudoDualPortRAM({size: 16, width: 8});
+    user = new task {
+        out u4 ra; out u4 wa; out push u8 d; in u8 q;
+        void setup() {
+            wa.write(1); d.write(10); fence;
+            wa.write(2); d.write(20);
+            idle(2);                                   // let the last write land
+            ra.write(1); fence;                        // c
+            ra.write(2); fence;                        // c+1
+            assert(q.read == 10); idle(1);             // c+2: q = address 1
+            assert(q.read == 20);                      // c+3: q = address 2
+            idle(2);
+        }
+    };
+    ram.reads(user.ra, user.wa, user.d);
+    user.reads(ram.q);
+    fin = new task { void setup() { idle(40); } };
+}
+```
+
 `AsynchronousFIFO` is the two-clock-domain (CDC) variant — same `stream` ends,
 plus `properties { clocks: ["din_clock", "dout_clock"] }`. See the `FifoPipe`
 recipe (`cg_example`) for a full, both-backend-verified producer→FIFO→consumer.
