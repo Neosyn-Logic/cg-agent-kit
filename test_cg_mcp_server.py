@@ -3539,3 +3539,41 @@ class TestSynthBundleSibling(unittest.TestCase):
             self.assertNotIn("TOK_REG", r.get("output", ""))
         finally:
             shutil.rmtree(d, ignore_errors=True)
+
+
+@unittest.skipUnless(JAR_OK, "compiler jar not built")
+class FileDataThroughTheKitTests(unittest.TestCase):
+    """T371 (AccelOne 12-21): `u8 data[4] = file("w.hex")` names a file beside the .cg, and the kit
+    compiles in a temp folder: every cg_check / cg_simulate of such a design said
+    "file 'w.hex' not found (looked in /tmp/cg_mcp_...)". The kit now copies the named data files
+    from the folder of `path` and from `package_dir`."""
+
+    SRC = ("package p;\n\nbundle W {\n\tu8 data[4] = file(\"w.hex\");\n}\n\n"
+           "task Lut {\n\tproperties { test: { i: [0, 1, 2, 3], y: [1, 2, 3, 4] } }\n"
+           "\tin push u2 i;\n\tout push u8 y;\n\tvoid loop() { y.write(W.data[i.read()]); }\n}\n")
+
+    def setUp(self):
+        self.d = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d, True)
+        (self.d / "w.hex").write_text("1\n2\n3\n4\n")
+        self.f = self.d / "Lut.cg"
+        self.f.write_text(self.SRC)
+
+    def test_check_and_simulate_with_path_and_package_dir(self):
+        self.assertTrue(cg.cg_check(path=str(self.f), package_dir=str(self.d))["ok"])
+        r = cg.cg_simulate(path=str(self.f), package_dir=str(self.d), report_dir="")
+        self.assertTrue(r["ok"], r)
+
+    def test_simulate_with_path_only(self):
+        self.assertTrue(cg.cg_simulate(path=str(self.f), report_dir="")["ok"])
+
+    @unittest.skipUnless(shutil.which("iverilog"), "iverilog not installed")
+    def test_iverilog_finds_the_readmemh_file(self):
+        r = cg.cg_simulate(path=str(self.f), package_dir=str(self.d), report_dir="", simulator="iverilog")
+        self.assertTrue(r["ok"], r.get("output"))
+
+    def test_text_only_says_what_to_pass(self):
+        r = cg.cg_simulate(source=self.SRC, report_dir="")
+        self.assertFalse(r["ok"])
+        msgs = " ".join(x.get("message", "") for x in r.get("diagnostics", []))
+        self.assertIn("pass `path`", msgs)
