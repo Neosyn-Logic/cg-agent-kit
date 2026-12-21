@@ -2094,6 +2094,26 @@ _FAIL_HINTS = [
      "writes during a pipeline fill must list those values too, or not write until a "
      "result is ready. Work out by hand what the FIRST failing vector should be and "
      "trace the datapath that produced it."),
+    # ------------------------------------------------- 0b. array syntax (studio T363, T365)
+    # AccelOne drive 2026-12-20: a trailing comma in an array initializer cost 7 runs, and
+    # `int<32>[N] A` in a bundle read as "int<32> is not allowed in a bundle". Jars before the
+    # T363 fix still emit the old text; newer ones accept the comma.
+    (re.compile(r"expected curly braces \{ \} for array|syntaxErrorArrayBrace", re.I),
+     None,
+     "the array initializer is not a clean `{a, b, c}` list. In jars before the T363 fix the "
+     "usual cause is a TRAILING COMMA (`{1, 2, 3,};`): delete the `,` before the `}` -- newer "
+     "jars accept it. Other causes: a doubled comma (`{1,,2}`), a missing `{`/`}` pair, or "
+     "`= 1, 2, 3;` without braces. Write `i32 A[3] = {1, 2, 3};`. Fix this FIRST diagnostic "
+     "before the next run.",
+     "i32 A[3] = {1, 2, 3};   // no `,` after the last element on jars older than T363\n"),
+    (re.compile(r"no viable alternative at input '\['|the array size goes after the NAME", re.I),
+     None,
+     "a `[` where the parser did not expect one. The usual cause: the array size written after "
+     "the TYPE, Java/C# style (`int<32>[N] A`, `i32[4] W`). In C\u23da the size goes after the "
+     "NAME: `int<32> A[N]` or `i32 A[N]`. Both spellings work in a bundle too -- `int<32>` is "
+     "NOT rejected there; the `[` position was the error.",
+     "bundle Tables {\n    const int N = 4;\n    int<32> A[N] = {1, 2, 3, 4};\n"
+     "    i32 B[N] = {5, 6, 7, 8};\n}\n"),
     # ---------------------------------------------------------- 1. authoring
     # The #1 error signature in the 2026-08-20 model probe: 6 occurrences, and
     # gpt-oss never once recovered from it -- it retried the same edit four times.
