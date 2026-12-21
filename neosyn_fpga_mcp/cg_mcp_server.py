@@ -342,12 +342,79 @@ def _run_cmd(cmd: list, *, timeout: float | None = None, **kwargs) -> subprocess
                 f.close()
 
 
+_VCD_KEEP_MAX = 20 * 1024 * 1024  # a longer waveform is not copied out of the temp dir
+_VCD_KEEP_RUNS = 20               # at most this many run_* folders are kept ...
+_VCD_KEEP_SECONDS = 24 * 3600     # ... and none older than this
+
+
+def _prune_traces(keep: Path, current: Path) -> None:
+    """Bound cg_mcp_traces/: drop run_* folders older than 24 h, then the oldest ones beyond 20.
+    `current` (the run being returned) is never deleted. Best effort: an OSError is ignored."""
+    try:
+        runs = [d for d in keep.glob("run_*") if d.is_dir() and d != current]
+        now = time.time()
+        aged = []
+        for d in runs:
+            try:
+                aged.append((d.stat().st_mtime, d))
+            except OSError:
+                pass
+        aged.sort(key=lambda t: t[0])
+        fresh = []
+        for m, d in aged:
+            if now - m > _VCD_KEEP_SECONDS:
+                shutil.rmtree(d, ignore_errors=True)
+            else:
+                fresh.append(d)
+        for d in fresh[:max(0, len(fresh) - (_VCD_KEEP_RUNS - 1))]:
+            shutil.rmtree(d, ignore_errors=True)
+    except OSError:
+        pass
+
+
+def _keep_vcd(out: str, sink: dict) -> None:
+    """The CLI prints `Waveform: <project>/sim/<Test>.vcd`, inside the temp dir that _run deletes.
+    Copy the file to a stable folder and record its path in sink['vcd'] (T354)."""
+    m = re.search(r"^Waveform: (.+\.vcd)\s*$", out, re.M)
+    if not m:
+        return
+    src = Path(m.group(1))
+    try:
+        if not src.is_file() or src.stat().st_size > _VCD_KEEP_MAX:
+            return
+        keep = Path(tempfile.gettempdir()) / "cg_mcp_traces"
+        keep.mkdir(parents=True, exist_ok=True)
+        run_dir = Path(tempfile.mkdtemp(prefix="run_", dir=keep))
+        dst = run_dir / src.name
+        shutil.copyfile(src, dst)
+        sink["vcd"] = str(dst)
+        _prune_traces(keep, run_dir)
+    except OSError:
+        pass
+
+
+def _trace_rows(out: str) -> list:
+    """Rows of `simulate --dump-trace`: the header `cycle,port,value`, then `cycle,port,value` lines."""
+    rows, on = [], False
+    for line in out.splitlines():
+        if line.strip() == "cycle,port,value":
+            on = True
+        elif on:
+            m = re.fullmatch(r"(\d+),(\w+),(\d+)", line.strip())
+            if not m:
+                break
+            rows.append([int(m.group(1)), m.group(2), int(m.group(3))])
+    return rows
+
+
 def _run(subcmd: str, source: str, flags: list | None = None,
-         extra_files: dict | None = None, timeout: int = 60):
+         extra_files: dict | None = None, timeout: int = 60, sink: dict | None = None,
+         stem: str | None = None):
     """Write `source` (+ any extra_files) into an ISOLATED temp dir — the
     compiler scans sibling .cg files, so it must see only what we give it —
     then run the jar as `<subcmd> <src> <flags...>` (the CLI wants the path
-    first). Returns (rc, combined_output, timed_out, src_path)."""
+    first). `stem` names the temp file (default: the first entity). Returns
+    (rc, combined_output, timed_out, src_path)."""
     usage = _source_usage_error(source)
     if usage:
         return 2, f"[cg-kit] {usage}", False, ""
@@ -356,7 +423,7 @@ def _run(subcmd: str, source: str, flags: list | None = None,
             f"cg-language-server.jar is not usable: {jar_check()['detail']}")
     work = Path(tempfile.mkdtemp(prefix="cg_mcp_"))
     try:
-        src = work / f"{_entity_name(source)}.cg"
+        src = work / f"{stem or _entity_name(source)}.cg"
         src.write_text(source)
         for name, content in (extra_files or {}).items():
             p = work / name
@@ -366,6 +433,8 @@ def _run(subcmd: str, source: str, flags: list | None = None,
         try:
             p = _run_cmd(cmd, env=ENV, timeout=timeout)
             out = (p.stdout or "") + (p.stderr or "")
+            if sink is not None:
+                _keep_vcd(out, sink)
             # The temp file is named after the FIRST entity (the CLI needs a name), and the compiler
             # reports errors against it: a fault in `task Tile` came back as `NN_Params.cg:9`, a file
             # the caller never had -- and that once sent a search into the wrong sibling file (TRAPS
@@ -881,7 +950,8 @@ def _both_radixes(n: int, width) -> str:
 
 
 def simulate(source: str, extra_files: dict | None = None, timeout: int = 60,
-             simulator: str = "bytecode", package_dir: str | None = None) -> dict:
+             simulator: str = "bytecode", package_dir: str | None = None,
+             trace: int | None = None) -> dict:
     """Run a simulator on the design. `simulator` selects the backend:
 
     - 'bytecode' (default) — the fast cycle-accurate simulator. No HDL
@@ -898,13 +968,21 @@ def simulate(source: str, extra_files: dict | None = None, timeout: int = 60,
       `verilator` binary is installed.
 
     The model reads `output` to confirm behaviour, or `diagnostics`/`stage` to
-    fix a compile error."""
+    fix a compile error.
+
+    `trace=N` (bytecode only, needs a compiler with `--dump-trace`): the result also carries
+    `trace` = [[cycle, port, value], ...] for the first N cycles. `vcd_path` is the kept
+    waveform file (any bytecode run that wrote one up to 20 MB), else absent."""
     extra_files = _merge_pkg(source, package_dir, extra_files)
     backend = (simulator or "bytecode").lower()
     if backend in ("bytecode", "fast", "cg"):
         ent = _test_entity(source)
-        flags = ["--entity", ent] if ent else None
-        rc, out, to, _ = _run("simulate", source, flags=flags, extra_files=extra_files, timeout=timeout)
+        flags = ["--entity", ent] if ent else []
+        if trace:
+            flags += ["--dump-trace", str(int(trace))]
+        flags = flags or None
+        kept: dict = {}
+        rc, out, to, _ = _run("simulate", source, flags=flags, extra_files=extra_files, timeout=timeout, sink=kept)
         if "unknown command" in out.lower():
             # This compiler has no `simulate` verb (the open-source build).
             # Say so, and name the backend that DOES work here -- a bare
@@ -954,6 +1032,13 @@ def simulate(source: str, extra_files: dict | None = None, timeout: int = 60,
         sim_warns = _warnings(out)
         if sim_warns:
             result["warnings"] = sim_warns[:5]
+        if kept.get("vcd"):
+            result["vcd_path"] = kept["vcd"]
+        if trace:
+            result["trace"] = _trace_rows(out)
+            if not result["trace"]:
+                result["trace_note"] = ("no trace rows: this compiler may not know --dump-trace, "
+                                        "or the top under test has no ports of its own (a network)")
         if ran and not verified:
             why = (f"the fixture declares no expected values for "
                    f"{', '.join(sorted(set(unchecked)))}" if unchecked
@@ -1177,7 +1262,11 @@ def generate(source: str, target: str = "verilog",
         rc, out, _, _ = _run("generate", source,
                              flags=["--target", target, "--output", str(out_dir)]
                                    + (["--top", top] if top else []),
-                             extra_files=extra_files)
+                             extra_files=extra_files,
+                             # --top keeps every file whose text names the top's file; the header
+                             # says `Source : <file>.cg`, so a file named after ANOTHER entity
+                             # kept that entity's .v too. Name the temp file after the top.
+                             stem=(re.sub(r"\W", "", top.split(".")[-1]) or None) if top else None)
         diags = _diagnostics(out)
         ext = ".v" if target == "verilog" else ".vhd"
         rel = [str(f.relative_to(out_dir)) for f in sorted(out_dir.rglob(f"*{ext}"))]
@@ -3402,7 +3491,7 @@ def cg_simulate(source: str = "", extra_files: dict | None = None,
                 timeout: int = 60, simulator: str = "bytecode",
                 package_dir: str | None = None,
                 report_dir: str | None = "fpga/build",
-                path: str | None = None) -> dict:
+                path: str | None = None, trace: int | None = None) -> dict:
     """BABY STEPS: simulate each piece as soon as it can be tested, before writing the next.
 
     Simulate C⏚ source. Returns {ok, simulator, timed_out, diagnostics,
@@ -3429,11 +3518,15 @@ def cg_simulate(source: str = "", extra_files: dict | None = None,
     carries `verified`: {path, sha256, bytes, lines} of exactly what was checked
     (+ `jar_sha256` when the compiler ran; `jar_changed` if that jar was replaced
     after the kit started -- re-run what you verified before the change).
+
+    `trace` (T354): pass N to get `trace` = [[cycle, port, value], ...] in the result: the
+    first N cycles of the top's ports (unsigned decimal values; `<port>_valid` is the push
+    handshake). `vcd_path` names the kept waveform file of a bytecode run (it used to be deleted).
     """
     text, verified, refusal = _source_of(source, path)
     if refusal:
         return refusal
-    r = _stamp_jar({**simulate(text, extra_files, timeout, simulator, package_dir), "verified": verified})
+    r = _stamp_jar({**simulate(text, extra_files, timeout, simulator, package_dir, trace), "verified": verified})
     if report_dir:
         accumulate_report(report_dir, "sim", r)
     return r

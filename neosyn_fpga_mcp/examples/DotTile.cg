@@ -1,0 +1,47 @@
+package com.example;
+
+// DotTile -- a STANDALONE task (no network) with `test:` vectors: a 4-term dot product.
+// Each cycle it reads one word from each of three push inputs (a, b, bias), multiplies
+// a*b into a running sum, and writes ONE result every 4th word (the bias is added on the
+// last word). It shows what a one-cycle adder does not:
+//   - setup() starts the counter. Before T351 (releases up to 3.6.0) a task with setup()
+//     lost vector 0 and every read came one entry late; the harness now waits for setup().
+//   - the first output is written at the 4th word, NOT at cycle 0. Outputs are matched in
+//     WRITE order: y[0] is the first value written, whenever that is.
+//   - three outputs for 12 input words: y lists 3 values, not 12.
+// Groups of 4 words (the bias is read on every word, used on the last):
+//   1: a=1,2,3,4  b=1       -> 10, +100 = 110
+//   2: a=5,6,7,8  b=2       -> 52, + -2 = 50
+//   3: a=-1,-2,-3,-4 b=3    -> -30, +0  = -30
+task DotTile {
+  properties {
+    test: {
+      a:    [1, 2, 3, 4, 5, 6, 7, 8, -1, -2, -3, -4],
+      b:    [1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3],
+      bias: [0, 0, 0, 100, 0, 0, 0, -2, 0, 0, 0, 0],
+      y:    [110, 50, -30]
+    }
+  }
+
+  in push int<8> a;
+  in push int<8> b;
+  in push int<16> bias;
+  out push int<32> y;
+
+  int<32> acc;
+  u2 n;
+
+  void setup() { acc = 0; n = 0; }
+
+  void loop() {
+    int<32> p = a.read() * b.read();
+    int<32> k = bias.read();
+    if (n == 3) {
+      y.write((int<32>) (acc + p + k));
+      acc = 0;
+    } else {
+      acc = (int<32>) (acc + p);
+    }
+    n = n + 1;
+  }
+}

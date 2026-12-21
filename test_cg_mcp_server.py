@@ -1561,6 +1561,47 @@ _TWO_TASKS = ("package tp;\n"
               "task Dec { in push u8 a; out push u8 b; void loop() { b.write(a.read()); } }\n")
 
 
+class TestTraceFolderBound(unittest.TestCase):
+    """cg_mcp_traces/ keeps at most 20 run_* folders and none older than 24 h; never the current one."""
+
+    def test_prune_traces(self):
+        with tempfile.TemporaryDirectory() as d:
+            keep = pathlib.Path(d)
+            now = time.time()
+            for i in range(25):                      # 0 = oldest ... 24 = newest, all fresh
+                r = keep / f"run_{i:02d}"
+                r.mkdir()
+                os.utime(r, (now - 1000 + i, now - 1000 + i))
+            old = keep / "run_old"
+            old.mkdir()
+            os.utime(old, (now - 25 * 3600, now - 25 * 3600))
+            cur = keep / "run_cur"
+            cur.mkdir()
+            os.utime(cur, (now - 30 * 3600, now - 30 * 3600))   # even an old current run stays
+            (keep / "other").mkdir()                 # not a run_* folder: untouched
+            cg._prune_traces(keep, cur)
+            left = sorted(p.name for p in keep.iterdir())
+            self.assertIn("run_cur", left)
+            self.assertIn("other", left)
+            self.assertNotIn("run_old", left)
+            runs = [n for n in left if n.startswith("run_") and n != "run_cur"]
+            self.assertEqual(len(runs) + 1, 20)      # 19 kept + the current one
+            self.assertEqual(runs[0], "run_06")      # the 6 oldest fresh ones went
+
+    def test_keep_vcd_prunes(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(tempfile, "gettempdir", return_value=d):
+            keep = pathlib.Path(d) / "cg_mcp_traces"
+            keep.mkdir()
+            for i in range(30):
+                (keep / f"run_old{i:02d}").mkdir()
+            vcd = pathlib.Path(d) / "x.vcd"
+            vcd.write_text("$end\n")
+            sink = {}
+            cg._keep_vcd(f"Waveform: {vcd}\n", sink)
+            self.assertTrue(pathlib.Path(sink["vcd"]).is_file())
+            self.assertLessEqual(len(list(keep.glob("run_*"))), 20)
+
+
 class TestGenerateTopRefusals(unittest.TestCase):
     """`top` must never degrade silently: an old jar SKIPS an option it does not know and would
     emit every entity. No jar needed -- the probe is mocked."""
@@ -3340,6 +3381,23 @@ class TestATimeoutKillsTheWholeProcessGroup(unittest.TestCase):
                  and n.func.attr in ("run", "call", "check_output", "check_call")
                  and isinstance(n.func.value, ast.Name) and n.func.value.id == "subprocess"]
         self.assertEqual(calls, [], "subprocess calls outside _run_cmd, at these lines")
+
+
+@unittest.skipUnless(JAR_OK, "compiler jar not built")
+class TestSimulateTrace(unittest.TestCase):
+    """T354/T357: trace rows and the kept waveform come back as structured fields; the two
+    write-order examples pass (needs a jar with the T351 fix and --dump-trace)."""
+
+    def test_dottile_trace_and_vcd(self):
+        src = (cg._EXAMPLES_DIR / "DotTile.cg").read_text()
+        r = cg.simulate(src, trace=7)
+        self.assertTrue(r["ok"], r)
+        self.assertIn([5, "y", 110], r["trace"])
+        self.assertTrue(os.path.isfile(r["vcd_path"]))
+
+    def test_delay2_passes(self):
+        r = cg.simulate((cg._EXAMPLES_DIR / "Delay2.cg").read_text())
+        self.assertTrue(r["ok"], r)
 
 
 if __name__ == "__main__":
