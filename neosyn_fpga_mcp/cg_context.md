@@ -642,6 +642,8 @@ element is an error; negative values are two's complement (`FFFFFFFF` is -1 in a
 i32). For decimal words write `file("w.txt", dec)`. Errors name the file line and
 the token. Verilog reads it with `$readmemh` from a copy named `<Bundle>_<array>.hex`
 next to the .v: keep the two together (and add the .hex to a Vivado project).
+Yosys and Vivado find the .hex next to the .v that reads it, wherever they run; a simulator such as
+`vvp` looks in ITS working folder, so copy the .hex there (the kit does it). VHDL inlines the values.
 
 **Monitor form** — a `finished` flag plus `terminate`, for networks:
 
@@ -785,6 +787,27 @@ the sim log. A passing `cg_simulate` (ok: true) means the asserts held.
     (deadlock). Fix: add `fence;` ..."); from 3.6.0 also with a FIFO, a sub-network or another
     file's task in between, and no longer on bare ports (a bare read never waits). A `std.math`
     built-in as the peer is NOT caught: measured on 3.6.0, it hangs with no output at all.
+20. **A bit range is assignable: `w[7:4] = v;` changes only bits 7..4** (the rest keeps its value).
+    `v` must fit the range (`w[7:4] = (u4) x;`, or `x[3:0]`). Errors with the fix in the message: bounds
+    the wrong way round (`w[3:4]`: "did you mean `[4:3]`?"), a value too wide, and `+=`/`++` on a range
+    (write `w[7:4] = w[7:4] + 1;`).
+21. **A task cannot create instances.** `d = new task {...};` or `d = new Foo();` in a task body is the
+    error "a task cannot create instances: move it into the network that holds this task". Put the
+    instance in a `network` and wire it there (`d.q.reads(a); this.y.reads(d.r);`).
+22. **Design-quality hints are warnings about hardware, not errors.** (a) `a * b` of two runtime values
+    wider than one DSP48E1 (25 x 18): use `std.math.Multiply`, narrow an operand, or split over cycles
+    (a constant operand is silent). (b) A state array of 1024+ bits that a constant-bound `for` clears in one
+    cycle and that is read at a run-time index becomes flip-flops plus a wide multiplexer, not a RAM:
+    put a `fence` in the loop (one element per cycle) or delete a loop that only clears it (arrays start at
+    zero). (c) `sum = sum + a[i] * b[i]` over 8+ iterations with no `fence` is one adder per iteration in one
+    cycle and limits the clock: add a `fence`, sum as an adder tree, or pipeline. To keep a warning on
+    purpose, write above the line `// cg-allow wideMultiply: <reason>` (name = the warning's name with a
+    lower-case first letter; the reason is required; prefer fixing the design).
+23. **A test line `[testStall] output 'y' written 3 times ... its vector has 4 entries`** means the
+    output has fewer writes than vector entries (outputs are matched in WRITE order, not per cycle):
+    make the vectors agree. `[testMismatch] port y [vector 1]: expected 9, got 2; inputs at vector 1: x=2`
+    names the first wrong value with the inputs of that index. The command line `simulate <file>
+    --dump-trace <n>` prints the first n cycles as `cycle,port,value` rows.
 
 ---
 
