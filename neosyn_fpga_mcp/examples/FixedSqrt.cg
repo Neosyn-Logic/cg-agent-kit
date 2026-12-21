@@ -6,6 +6,7 @@ task FixedSqrt {
   void loop() {
     u64 n = ((u64) x.read()) << 16; u64 res = 0; u64 bit = ((u64) 1) << 46;
     for (u6 s = 0; s < 24; s++) {
+      // cg-allow longArithmeticChain: a one-cycle combinational function on purpose; for speed put a fence in the loop (one step per cycle)
       if (n >= res + bit) { n = n - (res + bit); res = (res >> 1) + bit; }
       else { res = res >> 1; }
       bit = bit >> 2;
