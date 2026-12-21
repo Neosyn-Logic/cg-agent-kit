@@ -534,8 +534,9 @@ on Fast Sim, iverilog and GHDL. Count clocks from the cycle `c` in which the tas
 `q` is readable in **cycle c+2** (SinglePortRAM with `addOutputRegister: true`: c+3). A write in
 cycle `w` is stored at the end of `w+1`: a read address written in `w+1` or later sees it. Same
 address read and written in the same clock: PseudoDualPortRAM returns the OLD value; DualPortRAM
-returns the NEW value on the writing port and the OLD one on the other port; SinglePortRAM returns
-the NEW value (OLD with `writeShiftMode: true`). Contents before the first write are undefined
+returns the NEW value on the writing port, and a read on the OTHER port of an address one port
+writes in that clock is UNDEFINED (avoid it); SinglePortRAM returns the NEW value (OLD with
+`writeShiftMode: true`). Contents before the first write are undefined
 (0 in Fast Sim, `x` in HDL): write before you read. Wait with `idle(n)`, never two `fence;` in a
 row (that is ONE cycle). Wire positionally in port order: `ram.reads(rd_address, wr_address, data)`
 for PseudoDualPortRAM; `data` ports are `push` (a write stores only when the task writes it):
