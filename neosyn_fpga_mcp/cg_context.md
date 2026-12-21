@@ -180,6 +180,60 @@ int<32> acc  = acc + fxmul(a, b);      // accumulate Q16.16 products
 Widen to `int<64>` only inside `fxmul` (the helper already does). Don't carry raw
 `x*y` products around un-shifted.
 
+### Never widen an unsigned value straight to a signed type
+
+A value read from a `u32` port is raw bits. `(int<64>) v` of a `u32` **zero-extends** (the C rule), so a negative
+Q16.16 number (sign bit set) becomes a large positive one and every product is garbage of about 2^31. A 32-bit
+accumulator that wraps modulo 2^32 can hide it, so a passing test proves nothing. The compiler warns
+(`unsignedWidenedToSigned`) on `(int<64>) v` with an unsigned `v` inside `*`, `+`, `-`, `<<` or a comparison.
+Fix: cast through the same-width signed type first, `(int<64>) (int<32>) v`, or declare the port `in int<32>`.
+If the value really is unsigned write `(int<64>) (u64) v`.
+
+Safe multiply-accumulate (N = 4 Q16.16 products, signed values on `u32` ports, checked with `simulate`;
+the vector holds negative numbers):
+
+```cg
+// FxMac -- safe Q16.16 multiply-accumulate of N = 4 products (signed values on u32 ports).
+// 1. The ports are u32 (raw bits), so `(int<32>) v` first says "these bits are signed".
+//    `(int<64>) v` straight from a u32 would zero-extend and turn -1.0 into +65535.0.
+// 2. The product of two Q16.16 values is Q32.32 in int<64>; `>> 16` brings it back to Q16.16.
+// 3. Each shifted product needs 32 + 16 = 48 bits; summing N of them adds ceil(log2 N) bits:
+//    N = 4 -> int<50>. The sum cannot overflow, whatever the data.
+task FxMac {
+  properties {
+    test: {
+      x: [98304, 4294836224, 16384, 4294901760],   //  1.5, -2.0,  0.25, -1.0
+      w: [131072, 196608, 4294705152, 4294934528], //  2.0,  3.0, -4.0,  -0.5
+      y: [4294737920]                              // 3.0 - 6.0 - 1.0 + 0.5 = -3.5
+    }
+  }
+
+  push { in u32 x; in u32 w; out u32 y; }
+
+  int<50> acc = 0;
+  u2 n = 0;
+
+  void loop() {
+    int<32> sx = (int<32>) x.read();
+    int<32> sw = (int<32>) w.read();
+    int<64> prod = ((int<64>) sx) * ((int<64>) sw);      // Q32.32, exact
+    int<50> sum = acc + (int<50>) (prod >> 16);          // shift each product, then add
+    if (n == 3) {
+      y.write((u32) (int<32>) sum);                      // Q16.16 result
+      acc = 0;
+    } else {
+      acc = sum;
+    }
+    n = n + 1;
+  }
+}
+```
+
+Accumulator width from the input count N: after `>> 16` each product needs 32 + 16 = 48 bits, so the sum needs
+`48 + ceil(log2 N)` bits (N = 4: `int<50>`; N = 32: `int<53>`) and cannot overflow. Alternative: add the
+unshifted Q32.32 products and shift once at the end (one rounding instead of N) in `int<64 + ceil(log2 N)>`.
+Never cast the running sum to `int<32>` inside the loop.
+
 ---
 
 ## Ports and how tasks talk
