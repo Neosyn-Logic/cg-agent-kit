@@ -562,7 +562,11 @@ def check(source: str, extra_files: dict | None = None,
         # It compiles, but the validator objected. Say so in the summary rather than
         # only in a field: "ok" is the word the model acts on.
         summary = f"compiles, but {len(warns)} validator warning(s) — read `warnings`"
-    result = {"ok": ok, "diagnostics": diags, "summary": summary}
+    result = {"ok": ok, "diagnostics": diags, "summary": summary,
+              # What `ok` covers, said out loud (T359): parse + link + the full validator (types
+              # included) + IR build -- the same front end `cg_simulate` runs. Not covered: the
+              # simulation itself, HDL generation, synthesis.
+              "coverage": "parse, link, validator (types), IR build; not simulation or HDL generation"}
     if warns:
         result["warnings"] = warns[:5]
     return _attach_suggestion(_with_lint(result, source))
@@ -2288,7 +2292,22 @@ def _with_lint(result: dict, source: str) -> dict:
         return result                     # advice must never break the tool
     if findings:
         result = dict(result)
-        result["lint"] = findings[:3]
+        # T359: ONE channel. Compiler warnings and kit lint findings used to sit under two
+        # keys ("warnings" / "lint"), so which one a call carried depended on which tool
+        # noticed first. Everything is in `warnings`; a lint entry says so with
+        # source="lint" + rule + fix. `lint` stays as a DEPRECATED alias of the same
+        # entries for callers that still read it.
+        have = {w.get("line") for w in result.get("warnings", []) if isinstance(w, dict)}
+        merged = list(result.get("warnings", []))
+        for f in findings[:3]:
+            if f.get("rule") == "input-never-read" and f.get("line") in have:
+                continue                  # the compiler already said it on that line
+            merged.append({"file": "<source>.cg", "line": f.get("line"),
+                           "message": f"{f.get('message')} Fix: {f.get('fix')}",
+                           "source": "lint", "rule": f.get("rule"),
+                           "severity": f.get("severity")})
+        result["warnings"] = merged[:8]
+        result["lint"] = findings[:3]     # deprecated alias, use `warnings`
     return result
 
 def _attach_suggestion(result: dict) -> dict:
