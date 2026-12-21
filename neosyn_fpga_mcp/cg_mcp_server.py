@@ -1374,11 +1374,26 @@ def _simulate_iverilog(source: str, extra_files: dict | None, timeout: int) -> d
         shutil.rmtree(work, ignore_errors=True)
 
 
+TARGET_VENDORS = ("generic", "amd", "intel", "lattice")      # the jar's --target-vendor values
+
+
+def _vendor_error(vendor):
+    """None if `vendor` is acceptable (None = generic), else a one-line error naming the allowed values."""
+    if vendor is None or vendor in TARGET_VENDORS:
+        return None
+    return f"vendor must be one of {', '.join(TARGET_VENDORS)} (or omitted for generic), got {vendor!r}"
+
+
+def _vendor_flags(vendor):
+    return ["--target-vendor", vendor] if vendor else []
+
+
 def generate(source: str, target: str = "verilog",
              extra_files: dict | None = None,
              output_dir: str | None = None,
              package_dir: str | None = None,
-             top: str | None = None) -> dict:
+             top: str | None = None,
+             vendor: str | None = None) -> dict:
     """Emit HDL. Returns the generated files {relative_path: content}.
 
     `top` (entity name, simple or qualified) emits only that entity and what it
@@ -1392,6 +1407,8 @@ def generate(source: str, target: str = "verilog",
     if target not in ("verilog", "vhdl"):
         return _with_roster({"ok": False,
                              "error": "target must be 'verilog' or 'vhdl'"})
+    if _vendor_error(vendor):
+        return _with_roster({"ok": False, "error": _vendor_error(vendor)})
     if top is not None:
         if not re.fullmatch(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*", top):
             return _with_roster({"ok": False,
@@ -1419,7 +1436,7 @@ def generate(source: str, target: str = "verilog",
     try:
         rc, out, _, _ = _run("generate", source,
                              flags=["--target", target, "--output", str(out_dir)]
-                                   + (["--top", top] if top else []),
+                                   + (["--top", top] if top else []) + _vendor_flags(vendor),
                              extra_files=extra_files,
                              # --top keeps every file whose text names the top's file; the header
                              # says `Source : <file>.cg`, so a file named after ANOTHER entity
@@ -1561,7 +1578,7 @@ _SYNTH_FLOWS = {
 
 def synth(source: str, top: str | None = None, extra_files: dict | None = None,
           timeout: int = 180, flow: str = "generic",
-          package_dir: str | None = None) -> dict:
+          package_dir: str | None = None, vendor: str | None = None) -> dict:
     """Synthesize the generated Verilog with yosys to confirm it maps to real
     hardware (the strongest correctness signal short of a board). Generates
     Verilog, runs `hierarchy -check -top <top>; <synth flow> -top <top>; stat`,
@@ -1579,6 +1596,8 @@ def synth(source: str, top: str | None = None, extra_files: dict | None = None,
     if shutil.which(yosys) is None:
         return {"ok": False, "error": f"yosys not found (set $YOSYS); install via "
                 f"`apt install yosys` or `brew install yosys`"}
+    if _vendor_error(vendor):
+        return _with_roster({"ok": False, "error": _vendor_error(vendor)})
     flow = (flow or "generic").lower()
     synth_cmd = _SYNTH_FLOWS.get(flow)
     if synth_cmd is None:
@@ -1594,13 +1613,13 @@ def synth(source: str, top: str | None = None, extra_files: dict | None = None,
         pruned = _jar_knows_top()
         rc, out, _, _ = _run("generate", source,
                              flags=["--target", "verilog", "--output", str(out_dir)]
-                                   + (["--top", top] if pruned else []),
+                                   + (["--top", top] if pruned else []) + _vendor_flags(vendor),
                              extra_files=merged)
         if pruned and rc != 0:          # e.g. `top` is no entity name: retry with everything
             shutil.rmtree(out_dir, ignore_errors=True)
             out_dir.mkdir(parents=True, exist_ok=True)
             rc, out, _, _ = _run("generate", source,
-                                 flags=["--target", "verilog", "--output", str(out_dir)],
+                                 flags=["--target", "verilog", "--output", str(out_dir)] + _vendor_flags(vendor),
                                  extra_files=merged)
         diags = _diagnostics(out)
         if rc != 0 or diags:
@@ -3869,9 +3888,12 @@ def cg_generate_verilog(source: str = "", target: str = "verilog",
                         output_dir: str | None = None,
                         package_dir: str | None = None,
                         path: str | None = None,
-                        top: str | None = None) -> dict:
+                        top: str | None = None,
+                        vendor: str | None = None) -> dict:
     """Generate synthesizable HDL from C⏚. target is 'verilog' (default)
-    or 'vhdl'. Returns {ok, file_count, files:{path:content}}. Use after
+    or 'vhdl'. `vendor` ('generic', 'amd', 'intel' or 'lattice'; default none =
+    generic, output unchanged) applies that vendor's HDL rules, e.g. the reset
+    release synchronizer; any other value is refused naming the allowed ones. Returns {ok, file_count, files:{path:content}}. Use after
     cg_simulate passes, to hand off RTL.
 
     Pass `output_dir` (e.g. "fpga/build/verilog", relative to the project
@@ -3898,7 +3920,7 @@ def cg_generate_verilog(source: str = "", target: str = "verilog",
     text, verified, refusal = _source_of(source, path)
     if refusal:
         return refusal
-    return _stamp_jar({**generate(text, target, extra_files, output_dir, package_dir, top),
+    return _stamp_jar({**generate(text, target, extra_files, output_dir, package_dir, top, vendor),
                        "verified": verified})
 
 @_tool("what this host actually has (jar, simulators, yosys) — probed, not assumed.")
@@ -4032,7 +4054,7 @@ def cg_synth(source: str = "", top: str | None = None,
              extra_files: dict | None = None, timeout: int = 180,
              flow: str = "generic", package_dir: str | None = None,
              report_dir: str | None = "fpga/build",
-             path: str | None = None) -> dict:
+             path: str | None = None, vendor: str | None = None) -> dict:
     """Synthesize the generated Verilog with yosys — the strongest signal
     that a design maps to real hardware (catches non-synthesizable
     constructs that simulate/iverilog accept). Returns {ok, verdict, top,
@@ -4054,6 +4076,9 @@ def cg_synth(source: str = "", top: str | None = None,
     from a buggy one. `cg_simulate` (the asserting test network) is the
     correctness check; run it FIRST, then cg_synth to confirm the hardware
     is real, not folded or latched.
+
+    `vendor` ('generic', 'amd', 'intel', 'lattice'; default none = generic) is
+    passed to the compiler's --target-vendor when it emits the Verilog.
 
     `top` defaults to the first non-testbench task/network (the DUT); pass
     it when a file holds several designs. `flow` selects the synthesis
@@ -4077,7 +4102,7 @@ def cg_synth(source: str = "", top: str | None = None,
     text, verified, refusal = _source_of(source, path)
     if refusal:
         return refusal
-    r = _stamp_jar({**synth(text, top, extra_files, timeout, flow, package_dir), "verified": verified})
+    r = _stamp_jar({**synth(text, top, extra_files, timeout, flow, package_dir, vendor), "verified": verified})
     r = _stale_check(r, text, verified, package_dir)
     if report_dir:
         accumulate_report(report_dir, "synth", r)
