@@ -43,6 +43,7 @@ Run as a server:  python cg_mcp_server.py   (after `pip install mcp`)
 """
 import atexit
 import contextvars
+import datetime
 import difflib
 import hashlib
 import functools
@@ -617,7 +618,7 @@ def check(source: str, extra_files: dict | None = None,
               "coverage": "parse, link, validator (types), IR build; not simulation or HDL generation"}
     if warns:
         result["warnings"] = warns[:5]
-    return _attach_suggestion(_with_lint(result, source))
+    return _jar_hint(_attach_suggestion(_with_lint(result, source)), source)
 
 
 # ------------------------------------------------------------ stale-check warning
@@ -874,24 +875,67 @@ def jar_check() -> dict:
 
 
 def jar_identity() -> dict:
-    """Which compiler jar: path, sha256 and the version it reports -- of the jar on disk now.
-    The version is asked once per jar hash (it starts a JVM)."""
+    """Which compiler jar: path, sha256, the version it reports, its build date and the language
+    features it reports (T374) -- of the jar on disk now. Asked once per jar hash (it starts a JVM).
+    `features` is None for a jar that predates feature reporting (its `--version` has one line)."""
     now = _jar_now()
-    ident = {"path": now["path"], "sha256": now["sha256"], "version": None,
+    ident = {"path": now["path"], "sha256": now["sha256"], "version": None, "built": None,
+             "features": None, "features_as_of": None,
              "same_as_at_start": now["sha256"] == _JAR_AT_START["sha256"]}
     if now["sha256"] is None:
         return ident
     if now["sha256"] not in _JAR_VERSION:
-        version = None
+        version, feats, as_of = None, None, None
         try:
             p = _run_cmd(["java", "-jar", str(JAR), "--version"], env=ENV, timeout=60)
-            m = re.search(r"\bv(\d+\.\d+\.\d+\S*)", (p.stdout or "") + (p.stderr or ""))
+            text = (p.stdout or "") + (p.stderr or "")
+            m = re.search(r"\bv(\d+\.\d+\.\d+\S*)", text)
             version = m.group(1) if m else None
+            f = re.search(r"^features:\s*(\S+)(?:\s*\(as of (\d{4}-\d\d-\d\d)\))?", text, re.M)
+            if f:
+                feats, as_of = f.group(1).split(","), f.group(2)
         except Exception:                                       # pragma: no cover
             pass
-        _JAR_VERSION[now["sha256"]] = version
-    ident["version"] = _JAR_VERSION[now["sha256"]]
+        _JAR_VERSION[now["sha256"]] = (version, feats, as_of)
+    entry = _JAR_VERSION[now["sha256"]]
+    ident["version"], ident["features"], ident["features_as_of"] = entry
+    try:
+        ident["built"] = datetime.datetime.fromtimestamp(JAR.stat().st_mtime).strftime("%Y-%m-%d")
+    except OSError:
+        pass
     return ident
+
+
+# Features whose absence shows up as a bare parse error, with the first jar date that has them.
+_FEATURE_SINCE = {"file-input": ("file(\"...\")", "2026-12-20")}
+
+
+def jar_line(ident: dict | None = None) -> str:
+    """One line naming the jar in use and what it supports: for an error an old jar causes."""
+    j = ident or jar_identity()
+    if j["features"] is None:
+        feats = (f"this jar predates feature reporting (built {j['built']}); "
+                 "file() needs a jar from 2026-12-20 or later")
+    else:
+        feats = "features: " + ",".join(j["features"]) + f" (as of {j['features_as_of']})"
+    return f"[cg-kit] jar {j['path']} v{j['version']} built {j['built']}; {feats}"
+
+
+def _jar_hint(result: dict, text: str) -> dict:
+    """A failed check/simulate: name the jar in use when the source uses a feature this jar lacks
+    or reports no feature list, so an old jar is seen at once."""
+    if result.get("ok"):
+        return result
+    try:
+        ident = jar_identity()
+        for feat, (syntax, _since) in _FEATURE_SINCE.items():
+            if syntax.split('"')[0] in text and (ident["features"] is None
+                                                  or feat not in ident["features"]):
+                result["jar_hint"] = jar_line(ident)
+                break
+    except Exception:
+        pass                                  # advice must never break the tool
+    return result
 
 
 def capabilities() -> dict:
@@ -933,6 +977,7 @@ def capabilities() -> dict:
             "jar_check": jar,
             # which builds actually ran -- version AND content hash, for both (AccelOne F90)
             "build": {"kit": _KIT, "jar": jar_identity()},
+            "jar_line": jar_line(),
             "bytecode_simulator": bc, "simulators": sims,
             "tools": {k: bool(v) for k, v in tools.items()},
             "available_tools": _roster_lines(),
@@ -3812,7 +3857,7 @@ def cg_simulate(source: str = "", extra_files: dict | None = None,
     text, verified, refusal = _source_of(source, path)
     if refusal:
         return refusal
-    r = _stamp_jar({**simulate(text, extra_files, timeout, simulator, package_dir, trace), "verified": verified})
+    r = _stamp_jar(_jar_hint({**simulate(text, extra_files, timeout, simulator, package_dir, trace), "verified": verified}, text))
     r = _stale_check(r, text, verified, package_dir)
     if report_dir:
         accumulate_report(report_dir, "sim", r)

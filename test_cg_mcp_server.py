@@ -437,6 +437,40 @@ class TestBuildIdentity(unittest.TestCase):
             os.unlink(f.name)
 
 
+class TestJarFeatureReporting(unittest.TestCase):
+    """T374 (AccelOne): an old jar must be visible at once -- path, build and features named."""
+
+    def _ident(self, out):
+        from unittest import mock
+        with tempfile.NamedTemporaryFile(suffix=".jar", delete=False) as f:
+            f.write(b"x")
+        try:
+            fake = subprocess.CompletedProcess([], 0, stdout=out, stderr="")
+            with mock.patch.object(cg, "JAR", pathlib.Path(f.name)), \
+                    mock.patch.object(cg, "_JAR_VERSION", {}), \
+                    mock.patch.object(cg, "_run_cmd", return_value=fake):
+                j = cg.jar_identity()
+                return j, cg.jar_line(j), cg._jar_hint({"ok": False}, 'x = file("w.hex");'), f.name
+        finally:
+            os.unlink(f.name)
+
+    def test_old_jar_says_it_predates_feature_reporting(self):
+        j, line, res, path = self._ident("Neosyn C? Language Server v3.6.0\n")
+        self.assertIsNone(j["features"])
+        self.assertIn(path, line)
+        self.assertIn("predates feature reporting", line)
+        self.assertIn("file() needs a jar from 2026-12-20 or later", line)
+        self.assertEqual(res.get("jar_hint"), line)
+
+    def test_new_jar_lists_features_and_gives_no_hint(self):
+        j, line, res, _ = self._ident(
+            "Neosyn C? Language Server v3.6.0\nfeatures: file-input,cg-allow (as of 2026-12-21)\n")
+        self.assertEqual(j["features"], ["file-input", "cg-allow"])
+        self.assertIn("features: file-input,cg-allow (as of 2026-12-21)", line)
+        self.assertNotIn("jar_hint", res)
+
+
+
 class TestNoLicenceBypass(unittest.TestCase):
     """2026-09-27. The kit defaulted NEOSYN_CG_DEV to "1" -- the commercial jar's internal
     licence bypass -- so the free extension's jar plus this package ran the paid simulator
