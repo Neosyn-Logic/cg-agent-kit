@@ -799,7 +799,9 @@ Baby steps, always: each step below is a SMALL change followed by a check.
    matches intent; if it times out, the `terminate` flag was never set: a monitor is waiting for a value
    that was never written, or a `stream` read has nothing feeding it. Then repeat 2–3 for the next piece.
 4. `cg_fsm` / `cg_graph` if you need to confirm state count or wiring.
-5. `cg_generate_verilog` once it simulates, to hand off RTL.
+5. `cg_generate_verilog` once it simulates, to hand off RTL. Optional `vendor` (`generic` = default,
+   `amd`, `intel`, `lattice`; `cg_synth` takes it too) applies that vendor's HDL rules, e.g. the reset
+   release synchronizer on `intel`; another value is refused with the list.
 6. `cg_synth` to confirm the Verilog synthesizes (`ok: true`, sensible `cells`,
    empty `problems`). A constant-bound `for` synthesizes (it's unrolled); a
    genuinely data-dependent loop becomes an FSM (also fine). If `problems`

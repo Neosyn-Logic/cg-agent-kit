@@ -1567,6 +1567,61 @@ class TestSynth(unittest.TestCase):
         self.assertEqual(r["verdict"], "REAL", r)
 
 
+_VENDOR_SRC = """package com.example;
+task Cnt {
+    out u8 q;
+    u8 n;
+    void loop() { n++; q.write(n); }
+}
+"""
+_VENDOR_TOP = """package com.example;
+network Top {
+    out u8 a;
+    c = new Cnt();
+    this.reads(c.q);
+}
+"""
+
+
+@unittest.skipUnless(JAR_OK, "compiler jar not built")
+class TestTargetVendor(unittest.TestCase):
+    """cg_generate_verilog / cg_synth `vendor` -> the jar's --target-vendor."""
+
+    def _top_v(self, r):
+        return next(c for k, c in r["files"].items() if k.endswith("/Top.v"))
+
+    def test_default_is_generic_and_unchanged(self):
+        r = cg.generate(_VENDOR_TOP, extra_files={"Cnt.cg": _VENDOR_SRC})
+        g = cg.generate(_VENDOR_TOP, extra_files={"Cnt.cg": _VENDOR_SRC}, vendor="generic")
+        self.assertTrue(r["ok"], r)
+        self.assertNotIn("SynchronizerFF", self._top_v(r))
+        self.assertEqual(r["files"], g["files"])
+
+    def test_intel_adds_the_reset_synchronizer(self):
+        r = cg.generate(_VENDOR_TOP, extra_files={"Cnt.cg": _VENDOR_SRC}, vendor="intel")
+        self.assertTrue(r["ok"], r)
+        self.assertIn("SynchronizerFF", self._top_v(r))
+
+    def test_other_listed_vendors_are_accepted(self):
+        for v in ("amd", "lattice"):
+            r = cg.generate(_VENDOR_TOP, extra_files={"Cnt.cg": _VENDOR_SRC}, vendor=v)
+            self.assertTrue(r["ok"], (v, r))
+
+    def test_bad_vendor_is_a_one_line_error(self):
+        for fn in (lambda: cg.generate(_VENDOR_SRC, vendor="xilinx"),
+                   lambda: cg.synth(_VENDOR_SRC, vendor="xilinx")):
+            r = fn()
+            self.assertFalse(r["ok"])
+            self.assertEqual(r["error"], "vendor must be one of generic, amd, intel, lattice "
+                                         "(or omitted for generic), got 'xilinx'")
+            self.assertNotIn("\n", r["error"])
+
+    def test_the_tool_passes_vendor_through(self):
+        r = cg.cg_generate_verilog(_VENDOR_SRC, vendor="nope")
+        self.assertFalse(r["ok"])
+        self.assertIn("generic, amd, intel, lattice", r["error"])
+
+
 @unittest.skipUnless(JAR_OK, "compiler jar not built")
 class TestGenerateOk(unittest.TestCase):
     def test_clean_design_ok_true(self):
