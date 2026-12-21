@@ -811,3 +811,5 @@ Choosing a backend:
 
 Iterate steps 2–3 until the program is correct. The compiler, not your prior,
 is the authority on C⏚.
+
+**Stale check:** if a `cg_check` passed and the file (or a `.cg` beside it in `package_dir`) changed since, `cg_simulate`/`cg_synth` still run but add a `warnings` entry `{source:"kit", rule:"stale-check"}` ("X.cg changed since the last passing cg_check; run cg_check first") -- run `cg_check` again; a call with no earlier check stays silent.

@@ -572,6 +572,62 @@ def check(source: str, extra_files: dict | None = None,
     return _attach_suggestion(_with_lint(result, source))
 
 
+# ------------------------------------------------------------ stale-check warning
+# An LLM ran cg_check (ok), edited the file, then ran cg_simulate without checking again, and
+# believed the check had covered the edited text. Remember what each PASSING cg_check saw and
+# say so when a later tool runs on something else. Advice only: the tool still runs. A tool
+# call with NO earlier passing check is silent on purpose (simulating directly is legitimate;
+# a warning on every such call teaches the reader to skip it) -- it fires only when a check
+# passed and the text changed since.
+_CHECKED: dict = {}
+
+
+def _h(text: str) -> str:
+    return hashlib.sha256(_normalized(text).encode("utf-8")).hexdigest()
+
+
+def _check_key(text: str, verified: dict | None) -> str:
+    return (verified or {}).get("path") or f"entity:{_entity_name(text)}"
+
+
+def _check_snapshot(text: str, package_dir: str | None) -> dict:
+    return {"source": _h(text),
+            "package": {n: _h(t) for n, t in _package_files(package_dir).items()}}
+
+
+def _remember_check(result: dict, text: str, verified: dict | None, package_dir: str | None) -> None:
+    """Record the text of a passing cg_check (and every .cg in its package_dir)."""
+    if result.get("ok") and not result.get("refused"):
+        _CHECKED[_check_key(text, verified)] = _check_snapshot(text, package_dir)
+
+
+def _stale_check(result: dict, text: str, verified: dict | None, package_dir: str | None) -> dict:
+    """Add a `stale-check` warning when a passing cg_check exists for this file and the
+    file, or a .cg beside it, changed since."""
+    try:
+        old = _CHECKED.get(_check_key(text, verified))
+        if not old:
+            return result
+        new = _check_snapshot(text, package_dir)
+        name = (Path(verified["path"]).name if (verified or {}).get("path")
+                else f"{_entity_name(text)}.cg")
+        if new["source"] != old["source"]:
+            what = name
+        else:
+            what = next((n for n in sorted(set(old["package"]) | set(new["package"]))
+                         if old["package"].get(n) != new["package"].get(n)), None)
+        if what is None:
+            return result
+        result = dict(result)
+        result["warnings"] = list(result.get("warnings", [])) + [{
+            "file": name, "line": None,
+            "message": f"{what} changed since the last passing cg_check; run cg_check first",
+            "source": "kit", "rule": "stale-check", "severity": "warning"}]
+        return result
+    except Exception:
+        return result                     # advice must never break the tool
+
+
 # ------------------------------------------------- what is available HERE
 # The kit runs in two worlds and the right guidance differs between them:
 # against the commercial Neosyn distribution the fast bytecode simulator is
@@ -3503,7 +3559,9 @@ def cg_check(source: str = "", extra_files: dict | None = None,
     text, verified, refusal = _source_of(source, path)
     if refusal:
         return refusal
-    return _stamp_jar({**check(text, extra_files, package_dir), "verified": verified})
+    r = _stamp_jar({**check(text, extra_files, package_dir), "verified": verified})
+    _remember_check(r, text, verified, package_dir)
+    return r
 
 @_tool("run and self-check the `test:` vectors; simulate each piece before writing the next.")
 def cg_simulate(source: str = "", extra_files: dict | None = None,
@@ -3546,6 +3604,7 @@ def cg_simulate(source: str = "", extra_files: dict | None = None,
     if refusal:
         return refusal
     r = _stamp_jar({**simulate(text, extra_files, timeout, simulator, package_dir, trace), "verified": verified})
+    r = _stale_check(r, text, verified, package_dir)
     if report_dir:
         accumulate_report(report_dir, "sim", r)
     return r
@@ -3765,6 +3824,7 @@ def cg_synth(source: str = "", top: str | None = None,
     if refusal:
         return refusal
     r = _stamp_jar({**synth(text, top, extra_files, timeout, flow, package_dir), "verified": verified})
+    r = _stale_check(r, text, verified, package_dir)
     if report_dir:
         accumulate_report(report_dir, "synth", r)
     return r

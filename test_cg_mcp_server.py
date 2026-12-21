@@ -3202,6 +3202,65 @@ class TestLintInputNeverRead(unittest.TestCase):
 
 
 @unittest.skipUnless(JAR_OK, "needs the compiler jar")
+class TestStaleCheckWarning(unittest.TestCase):
+    """cg_simulate/cg_synth warn (never refuse) when the file changed since the last PASSING cg_check."""
+    SRC = "package p;\ntask A {\n  in push u8 a; out push u8 y;\n  void loop() { y.write(a.read()); }\n}\n"
+
+    def setUp(self):
+        cg._CHECKED.clear()
+        self.d = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.f = self.d / "A.cg"
+        self.sib = self.d / "B.cg"
+        self.f.write_text(self.SRC)
+        self.sib.write_text("package p;\ntask B { }\n")
+        for name, ret in (("check", {"ok": True, "diagnostics": []}),
+                          ("simulate", {"ok": True, "diagnostics": []}),
+                          ("synth", {"ok": True})):
+            pt = mock.patch.object(cg, name, return_value=ret)
+            pt.start()
+            self.addCleanup(pt.stop)
+
+    def _stale(self, r):
+        return [w for w in r.get("warnings", []) if w.get("rule") == "stale-check"]
+
+    def test_same_text_no_warning(self):
+        cg.cg_check(path=str(self.f), package_dir=str(self.d))
+        self.assertEqual(self._stale(cg.cg_simulate(path=str(self.f), package_dir=str(self.d), report_dir="")), [])
+
+    def test_edit_after_check_warns(self):
+        cg.cg_check(path=str(self.f), package_dir=str(self.d))
+        self.f.write_text(self.SRC.replace("y.write", "y.write(0); y.write"))
+        r = cg.cg_simulate(path=str(self.f), package_dir=str(self.d), report_dir="")
+        w = self._stale(r)
+        self.assertEqual(len(w), 1)
+        self.assertEqual(w[0]["source"], "kit")
+        self.assertEqual(w[0]["message"], "A.cg changed since the last passing cg_check; run cg_check first")
+        self.assertTrue(r["ok"])                       # advice only, the run still happens
+        self.assertEqual(len(self._stale(cg.cg_synth(path=str(self.f), package_dir=str(self.d), report_dir=""))), 1)
+
+    def test_package_sibling_edit_warns(self):
+        cg.cg_check(path=str(self.f), package_dir=str(self.d))
+        self.sib.write_text("package p;\ntask B { int x; }\n")
+        w = self._stale(cg.cg_simulate(path=str(self.f), package_dir=str(self.d), report_dir=""))
+        self.assertEqual([x["message"] for x in w],
+                         ["B.cg changed since the last passing cg_check; run cg_check first"])
+
+    def test_never_checked_is_silent(self):
+        self.assertEqual(self._stale(cg.cg_simulate(path=str(self.f), report_dir="")), [])
+
+    def test_failed_check_records_nothing(self):
+        with mock.patch.object(cg, "check", return_value={"ok": False, "diagnostics": [{}]}):
+            cg.cg_check(path=str(self.f))
+        self.f.write_text(self.SRC + "\n// x\n")
+        self.assertEqual(self._stale(cg.cg_simulate(path=str(self.f), report_dir="")), [])
+
+    def test_text_only_keyed_by_entity(self):
+        cg.cg_check(source=self.SRC)
+        r = cg.cg_simulate(source=self.SRC.replace("a.read()", "a.read() + 1"), report_dir="")
+        self.assertEqual(len(self._stale(r)), 1)
+
+
 class TestStdLibraryNotice(unittest.TestCase):
     """devtoolkit-40 #11: generated output carries (c) Neosyn standard-library files; a user who
     commits them publicly breaches their licence without knowing. generate says so."""
