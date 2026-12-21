@@ -16,8 +16,10 @@ the truncation is meant.
   (`int<32> * int<32>` → assign to `int<64>`, not `int<32>`, or you truncate on store).
 - A runtime `*` maps to a DSP block. If **one operand is a compile-time constant**, it
   folds to shift-adds (no DSP, no hint).
-- A **wide runtime `*`** (both operands wider than ~18 bits) is a single combinational
-  multiplier spanning more than one DSP tile. The validator emits an advisory hint. If it
+- A **wide runtime `*`** (a product that does not fit one DSP48E1, 25 x 18 signed either way round)
+  is a single combinational multiplier spanning more than one DSP tile. The validator warns with both
+  widths and the estimated DSP count (silent for a constant operand; silence it on purpose with
+  `// cg-allow wideMultiply: <reason>` above the line). If it
   doesn't meet timing, use the **`std.math.Multiply` built-in** — a *registered* signed
   product (1-cycle latency, `stream` handshake) that the tool can retime into the DSP's
   pipeline registers. See the `MultiplyStream` example.
