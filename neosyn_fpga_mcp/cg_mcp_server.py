@@ -42,6 +42,7 @@ dependency, so they can be unit-tested directly:
 Run as a server:  python cg_mcp_server.py   (after `pip install mcp`)
 """
 import atexit
+import contextvars
 import difflib
 import hashlib
 import functools
@@ -407,6 +408,46 @@ def _trace_rows(out: str) -> list:
     return rows
 
 
+# T371 (AccelOne 12-21): `x = file("w1.hex")` names a data file relative to the .cg, but _run
+# compiles in an isolated temp dir, so the file was never there ("file 'w1.hex' not found (looked in
+# /tmp/cg_mcp_...)"). The folders a call's sources come from -- the folder of `path`, and
+# `package_dir` -- are recorded here per call, and _run copies every named data file it finds there.
+_DATA_DIRS: contextvars.ContextVar = contextvars.ContextVar("cg_data_dirs", default=())
+_FILE_REF = re.compile(r'\bfile\(\s*"([^"\n]+)"')
+
+
+def _add_data_dir(d) -> None:
+    if d is not None:
+        d = Path(d)
+        if d.is_dir() and d not in _DATA_DIRS.get():
+            _DATA_DIRS.set(_DATA_DIRS.get() + (d,))
+
+
+def _copy_data_files(work: Path, texts: dict) -> list:
+    """Copy into `work` every data file a `file("...")` in `texts` ({relative .cg name: text})
+    names, looked up next to the call's sources (_DATA_DIRS). Returns one line per name that
+    was found nowhere, for the output (the compiler's own error follows it)."""
+    missing = []
+    for cg_name, text in texts.items():
+        for name in dict.fromkeys(_FILE_REF.findall(text)):
+            if Path(name).is_absolute():
+                continue  # the compiler reads it where it is
+            dest = (work / Path(cg_name).parent / name)
+            if dest.exists():
+                continue
+            found = next((d / name for d in _DATA_DIRS.get() if (d / name).is_file()), None)
+            if found is None:
+                dirs = ", ".join(str(d) for d in _DATA_DIRS.get())
+                where = (f"not found in {dirs}" if dirs else
+                         "pass `path` (the .cg file) or `package_dir` so the kit can find it")
+                missing.append(f'[cg-kit] file("{name}") in {cg_name}: the kit compiles in a temp folder '
+                               f"and copies data files from the source's folder; {where}")
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(found, dest)
+    return missing
+
+
 def _run(subcmd: str, source: str, flags: list | None = None,
          extra_files: dict | None = None, timeout: int = 60, sink: dict | None = None,
          stem: str | None = None):
@@ -429,10 +470,14 @@ def _run(subcmd: str, source: str, flags: list | None = None,
             p = work / name
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(content)
+        missing = _copy_data_files(work, {src.name: source, **{n: c for n, c in (extra_files or {}).items()
+                                                                 if n.endswith(".cg")}})
         cmd = ["java", "-jar", str(JAR), subcmd, str(src)] + (flags or [])
         try:
             p = _run_cmd(cmd, env=ENV, timeout=timeout)
             out = (p.stdout or "") + (p.stderr or "")
+            if missing:
+                out = "\n".join(missing) + "\n" + out
             if sink is not None:
                 _keep_vcd(out, sink)
             # The temp file is named after the FIRST entity (the CLI needs a name), and the compiler
@@ -472,6 +517,7 @@ def _package_files(package_dir: str | None) -> dict:
         d = (base / d if not d.is_absolute() else d).resolve()
         if not d.is_dir():
             return {}
+        _add_data_dir(d)
         return {p.name: p.read_text() for p in sorted(d.glob("*.cg"))}
     except OSError:
         return {}
@@ -498,10 +544,12 @@ def _source_of(source: str, path: str | None) -> tuple[str, dict | None, dict | 
                 "summary": "refused: " + message, "verified": None}
 
     resolved = None
+    _DATA_DIRS.set(())  # a new call: forget the previous call's folders (T371)
     if path:
         base = Path(os.environ.get("PROJECT_ROOT", ".")).resolve()
         p = Path(path)
         resolved = (base / p if not p.is_absolute() else p).resolve()
+        _add_data_dir(resolved.parent)
         if resolved.suffix != ".cg" or not resolved.is_file():
             return "", None, refuse(f"`path` must name an existing .cg file; got {path!r} "
                                     f"(resolved to {resolved}, relative paths are under "
@@ -1247,6 +1295,11 @@ def _simulate_iverilog(source: str, extra_files: dict | None, timeout: int) -> d
             # printed -- a run that had passed every check came back as an EMPTY timeout
             # (devtoolkit-40 #6).
             stdbuf = ["stdbuf", "-oL"] if shutil.which("stdbuf") else []
+            # T371: a `file(...)` array is `$readmemh("<Bundle>_<array>.hex")`, a name that vvp
+            # resolves against ITS working directory; the compiler puts the .hex beside the .v
+            for hx in work.rglob("*.hex"):
+                if hx.parent != work and not (work / hx.name).exists():
+                    shutil.copyfile(hx, work / hx.name)
             vp = _run_cmd(stdbuf + ["vvp", "-n", str(vvp)], cwd=str(work), env=ENV,
                           stdin=subprocess.DEVNULL, timeout=timeout)
             vout, vto = (vp.stdout or "") + (vp.stderr or ""), False
