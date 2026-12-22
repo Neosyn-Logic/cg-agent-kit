@@ -1,0 +1,105 @@
+package com.example;
+
+// TileChain -- two compute tiles chained through ONE driver task, the shape of a two-layer
+// network (layer 1 = tile A, layer 2 = tile B). The driver feeds an input vector to tile A,
+// BUFFERS tile A's outputs, then feeds that buffer to tile B and checks B's result.
+//   - Tile B needs ALL of A's outputs before it can start, so the driver collects them in an
+//     array first. Do not wire A's output straight into B when B consumes whole vectors.
+//   - Every link is `stream` (valid + ready): a write waits until the reader takes the value,
+//     a read waits until a value arrives, so the driver needs no counters or "done" flags.
+//   - A FIFO sits on each tile's way BACK to the driver. Without it the driver -> tile -> driver
+//     ring has its `ready` signals depending on each other with no register between them: a
+//     combinational loop that hangs the HDL simulators and fails synthesis (Fast Sim does not
+//     show it). One FIFO per ring breaks it; it also lets a tile finish before the driver reads.
+//   - Every port and weight is SIGNED (int<16>/int<32>). Data that is signed must travel on a
+//     signed port: a u32 port widened with (int<64>) zero-extends a negative value.
+//   - Several reads in one loop() run one after the other, one value each: the order of the
+//     reads is the order of the values on the link.
+//   - `fence;` after the writes to a tile, before reading its answer: the tile sees a value one
+//     cycle after it is written, so a read in the same cycle would wait forever (check says so).
+// Tile A (3 inputs -> 2 outputs): h0 = 1*x0 + 2*x1 + 3*x2, h1 = -1*x0 + 0*x1 + 4*x2
+// Tile B (2 inputs -> 1 output):  y = 3*h0 - 2*h1 + 5
+//   vector 1: x = 1, 2, 3   -> h = 14, 11   -> y = 25
+//   vector 2: x = -4, 5, -6 -> h = -12, -20 -> y = 9
+network TileChain {
+  properties { test: { terminate: "driver.finished" } }
+
+  // Layer 1: reads one 3-value vector, writes its 2 outputs in neuron order.
+  tileA = new task {
+    in stream int<16> x;
+    out stream int<32> y;
+    const int<16> W[6] = {1, 2, 3, -1, 0, 4};   // neuron j uses W[3*j], W[3*j+1], W[3*j+2]
+
+    void loop() {
+      int<16> x0 = x.read;
+      int<16> x1 = x.read;
+      int<16> x2 = x.read;
+      y.write((int<32>) (W[0] * x0 + W[1] * x1 + W[2] * x2));
+      y.write((int<32>) (W[3] * x0 + W[4] * x1 + W[5] * x2));
+    }
+  };
+
+  // Layer 2: reads one 2-value vector, writes 1 output.
+  tileB = new task {
+    in stream int<32> h;
+    out stream int<32> y;
+    const int<32> W[2] = {3, -2};
+    const int<32> BIAS = 5;
+
+    void loop() {
+      int<32> h0 = h.read;
+      int<32> h1 = h.read;
+      y.write((int<32>) (W[0] * h0 + W[1] * h1 + BIAS));
+    }
+  };
+
+  // The driver: one vector per loop(), through A, buffered, through B, checked.
+  driver = new task {
+    out stream int<16> toA;
+    in stream int<32> fromA;
+    out stream int<32> toB;
+    in stream int<32> fromB;
+    const int<16> X[6] = {1, 2, 3, -4, 5, -6};   // two input vectors of 3
+    const int<32> EXPECTED[2] = {25, 9};
+    int<32> hidden[2];                           // tile A's outputs, held for tile B
+    u2 v = 0;                                    // which vector
+    bool finished = false;
+
+    void loop() {
+      // Feed one input vector to tile A.
+      toA.write(X[3 * v]);
+      toA.write(X[3 * v + 1]);
+      toA.write(X[3 * v + 2]);
+      fence;
+
+      // Buffer all of A's outputs: B cannot start before it has the whole vector.
+      hidden[0] = fromA.read;
+      hidden[1] = fromA.read;
+
+      // Feed the buffer to tile B and check its result.
+      toB.write(hidden[0]);
+      toB.write(hidden[1]);
+      fence;                                     // B answers in a later cycle: wait at least one
+      int<32> y = fromB.read;
+      print("vector ", v, ": h = ", hidden[0], ", ", hidden[1], " -> y = ", y, "\n");
+      assert(y == EXPECTED[v]);
+
+      if (v == 1) {
+        finished = true;
+      }
+      v = v + 1;
+    }
+  };
+
+  // The way back from each tile: one FIFO per driver -> tile -> driver ring.
+  backA = new std.fifo.SynchronousFIFO({size: 4, width: 32});
+  backB = new std.fifo.SynchronousFIFO({size: 4, width: 32});
+
+  // One input on each tile and FIFO: positional wiring is unambiguous.
+  tileA.reads(driver.toA);
+  tileB.reads(driver.toB);
+  backA.reads(tileA.y);
+  backB.reads(tileB.y);
+  // The driver has two inputs: positional wiring follows their declaration order (fromA, fromB).
+  driver.reads(backA.dout, backB.dout);
+}
