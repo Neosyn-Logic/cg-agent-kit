@@ -203,7 +203,16 @@ def _diagnostics(output: str):
 def _clean(output: str, limit: int = 120) -> str:
     lines = [ln for ln in output.splitlines() if ln.strip() and not _NOISE.search(ln)]
     if len(lines) > limit:
-        lines = lines[:limit] + [f"... ({len(lines) - limit} more lines)"]
+        # Keep the START and the END: the verdict ("Checks executed: N", "Simulation
+        # completed successfully") is printed last, so a head-only cut would lose it (T378).
+        tail = min(max(limit // 4, 1), 30) if limit >= 4 else 0
+        head = limit - tail
+        dropped = len(lines) - limit
+        notice = (f"[{dropped} lines dropped from the middle: output limit {limit} lines, "
+                  f"first {head} and last {tail} kept; to see every line, print less per "
+                  f"sample (one line per N samples or only on a change), or run the "
+                  f"jar's simulate command from a shell]")
+        lines = lines[:head] + [notice] + (lines[len(lines) - tail:] if tail else [])
     return "\n".join(lines)
 
 

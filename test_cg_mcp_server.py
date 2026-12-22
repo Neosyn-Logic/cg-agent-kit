@@ -704,13 +704,28 @@ class TestClean(unittest.TestCase):
         capped = cg._clean(many, limit=3)
         lines = capped.splitlines()
         self.assertEqual(lines[:3], ["L0", "L1", "L2"])
-        self.assertIn("more lines", lines[3])
+        self.assertIn("7 lines dropped", lines[3])
         self.assertEqual(len(lines), 4)
+
+    def test_cut_says_what_was_dropped_and_keeps_the_verdict(self):
+        """T378: a long monitor printout must not silently lose lines or the verdict."""
+        many = "\n".join([f"sample {i}" for i in range(400)] + ["Checks executed: 12"])
+        out = cg._clean(many)
+        lines = out.splitlines()
+        self.assertEqual(len(lines), 121)
+        self.assertTrue(any(l.startswith("[281 lines dropped") and "limit 120" in l
+                            for l in lines), out)
+        self.assertEqual(lines[0], "sample 0")
+        self.assertEqual(lines[-1], "Checks executed: 12")
+
+    def test_exact_limit_no_notice(self):
+        out = cg._clean("\n".join(f"L{i}" for i in range(120)))
+        self.assertNotIn("dropped", out)
 
     def test_under_cap_no_marker(self):
         out = cg._clean("a\nb\nc", limit=10)
         self.assertEqual(out, "a\nb\nc")
-        self.assertNotIn("more lines", out)
+        self.assertNotIn("dropped", out)
 
 
 class TestFlowAndSimulatorGuards(unittest.TestCase):
