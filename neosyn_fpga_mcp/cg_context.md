@@ -91,6 +91,8 @@ const int<32> FIX_ONE = 1 << 16;
 const fx_t fxmul(fx_t x, fx_t y) { return (fx_t) ((((int<64>) x) * ((int<64>) y)) >> 16); }
 task Gain { ... y.write(fxmul(x.read(), FIX_ONE)); }
 ```
+Widening keeps the source's sign: `(int<64>) x` sign-extends only because `x` is signed. A `uint<32>`
+holding signed bits is zero-extended: write `(int<64>) (int<32>) raw` (see `cg_docs("arithmetic")`).
 
 C⏚ has three top-level constructs:
 

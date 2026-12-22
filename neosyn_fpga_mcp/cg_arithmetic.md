@@ -113,3 +113,8 @@ div.reads(num.a, num.b);
    subtraction is unsigned and wraps at its own width first (236 for `r = 0`); the cast then
    zero-extends the wrapped value. Cast an operand first: `(int<9>) r * 10 - 20` is -20. The
    compiler warns on the first form (from 3.5.3); older simulators gave -20 there, the hardware 236.
+7. Widening an unsigned value that holds a signed number. A cast to a wider type extends by the
+   SOURCE's sign: `uint<32>` is zero-extended, `int<32>` is sign-extended. So with a `uint<32> raw`
+   holding the bits of -2 (`0xFFFFFFFE`), `(int<64>) raw` is 4294967294, not -2. Reinterpret at the
+   source width first, then widen: `(int<64>) (int<32>) raw` is -2. Typical case: signed data that
+   arrives on a `uint<32>` stream and goes into a 64-bit multiply-accumulate.
