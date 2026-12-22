@@ -529,6 +529,13 @@ fifo.reads(producer.dout);    // producer.dout -> fifo.din
 consumer.reads(fifo.dout);    // fifo.dout    -> consumer.din
 ```
 
+**Chaining two compute tiles (layer A feeds layer B): `cg_example TileChain`.** One driver task feeds
+tile A, buffers ALL of A's outputs in an array (B needs the whole vector), feeds the buffer to tile B and
+checks B's result. Two rules it shows: put a `std.fifo.SynchronousFIFO` on each tile's way BACK to the
+driver (a driver -> tile -> driver ring of `stream` links is otherwise a combinational `ready` loop: the
+HDL hangs although Fast Sim passes), and write `fence;` between the writes to a tile and the read of its
+answer (a read in the same cycle waits forever). Keep signed data on signed ports end to end.
+
 **RAMs (`std.mem.SinglePortRAM` / `DualPortRAM` / `PseudoDualPortRAM`)** — block RAM, timing measured
 on Fast Sim, iverilog and GHDL. Count clocks from the cycle `c` in which the task writes the address:
 `q` is readable in **cycle c+2** (SinglePortRAM with `addOutputRegister: true`: c+3). A write in

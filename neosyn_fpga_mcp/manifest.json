@@ -742,6 +742,39 @@
       "note": "std.fifo.SynchronousFIFO: `new ...({size,width})`; wire `fifo.reads(producer.dout)` + `consumer.reads(fifo.dout)`. Both ports are `stream` so the handshake auto-stalls (write blocks when full, read blocks when empty); the FIFO holds each element until read. Verified on BOTH bytecode and iverilog."
     },
     {
+      "name": "TileChain",
+      "kind": "example",
+      "family": "testing",
+      "ops": [
+        "stream",
+        "fifo",
+        "buffer",
+        "chain"
+      ],
+      "tags": [
+        "tile",
+        "chain",
+        "two-layer",
+        "layer",
+        "neural",
+        "driver",
+        "fsm",
+        "buffer",
+        "stream",
+        "fifo",
+        "fence",
+        "combinational-loop",
+        "network"
+      ],
+      "use_when": "chain two compute tiles (layer 1 -> layer 2): one driver task feeds tile A, buffers A's outputs in an array, feeds them to tile B, checks B",
+      "adapt": "change the tile sizes and weights; keep one FIFO on each tile's way back to the driver and a `fence;` between the writes to a tile and the read of its answer",
+      "verified": {
+        "sim": true,
+        "checks": 2
+      },
+      "note": "Verified on BOTH bytecode and iverilog (y = 25, 9). Without the FIFOs the driver -> tile -> driver ring is a combinational ready loop: the HDL hangs although Fast Sim passes. Signed ports throughout: a u32 widened with (int<64>) zero-extends a negative value."
+    },
+    {
       "name": "MulStream",
       "kind": "primitive",
       "family": "arith",
